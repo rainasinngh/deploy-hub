@@ -1,0 +1,403 @@
+import { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { api } from '../api/client.js';
+import { usePolling } from '../hooks/usePolling.js';
+import { useToast } from '../context/ToastContext.jsx';
+import Topbar from '../components/Topbar.jsx';
+import Spinner from '../components/Spinner.jsx';
+import WizardSteps from '../components/WizardSteps.jsx';
+import Tracker from '../components/Tracker.jsx';
+import { IconCheck, IconChevronRight, IconArrowLeft } from '../lib/icons.jsx';
+import { stackLabel } from '../lib/format.js';
+
+const STEP_LABELS = ['Repository', 'Stack', 'Environments', 'Preview', 'Confirm'];
+const ALL_ENVS = ['QA', 'UAT', 'PROD', 'QA-SAAS'];
+const ENV_DESC = { QA: 'Quality assurance', UAT: 'User acceptance', PROD: 'Production', 'QA-SAAS': 'SaaS QA tenant' };
+const STACKS = [
+  { value: 'php-laravel', label: 'PHP / Laravel', hint: 'composer.json' },
+  { value: 'nodejs', label: 'Node.js', hint: 'package.json' },
+  { value: 'java', label: 'Java', hint: 'pom.xml' },
+  { value: 'wordpress', label: 'WordPress', hint: 'wp-config.php' },
+  { value: 'docker', label: 'Docker', hint: 'Dockerfile' },
+];
+
+function SummaryRow({ label, value }) {
+  return (
+    <div className="flex-between" style={{ padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
+      <span className="muted text-sm">{label}</span>
+      <span className="fw-600 text-sm" style={{ textAlign: 'right', maxWidth: '70%' }}>{value}</span>
+    </div>
+  );
+}
+
+export default function Onboard() {
+  const navigate = useNavigate();
+  const toast = useToast();
+
+  const [step, setStep] = useState(0);
+  const [name, setName] = useState('');
+  const [repoUrl, setRepoUrl] = useState('');
+  const [repoState, setRepoState] = useState({ status: 'idle' }); // idle | checking | valid | invalid
+  const [stack, setStack] = useState(null);
+  const [detection, setDetection] = useState(null);
+  const [detecting, setDetecting] = useState(false);
+  const [selectedEnvs, setSelectedEnvs] = useState({}); // { [envName]: vmId }
+  const [vms, setVms] = useState([]);
+  const [preview, setPreview] = useState(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [fileTab, setFileTab] = useState('project.yml');
+
+  const [phase, setPhase] = useState('wizard'); // wizard | provisioning
+  const [onboardId, setOnboardId] = useState(null);
+  const doneRef = useRef(false);
+
+  useEffect(() => {
+    api.vms().then(setVms).catch(() => setVms([]));
+  }, []);
+
+  const envArray = () => Object.entries(selectedEnvs).map(([envName, vmId]) => ({ name: envName, vmId }));
+  const vmName = (id) => vms.find((v) => v.id === id)?.name || id;
+
+  // ---- Step actions ----
+  function onRepoChange(v) {
+    setRepoUrl(v);
+    setRepoState({ status: 'idle' });
+    setDetection(null); // repo changed → detection is stale
+  }
+
+  async function validateRepo() {
+    setRepoState({ status: 'checking' });
+    try {
+      const r = await api.onboard.validateRepo(repoUrl);
+      if (r.valid) setRepoState({ status: 'valid', data: r });
+      else setRepoState({ status: 'invalid', message: r.message || 'Repository not found' });
+    } catch (e) {
+      setRepoState({ status: 'invalid', message: e.message });
+    }
+  }
+
+  async function runDetect() {
+    setDetecting(true);
+    try {
+      const d = await api.onboard.detectStack(repoUrl);
+      setDetection(d);
+      setStack((prev) => prev || d.stack);
+    } catch (e) {
+      toast.error('Stack detection failed', e.message);
+    } finally {
+      setDetecting(false);
+    }
+  }
+
+  function defaultVmFor(envName) {
+    const match = vms.find((v) => v.envType === envName && v.status === 'available') || vms.find((v) => v.envType === envName);
+    return (match || vms[0])?.id || '';
+  }
+
+  function toggleEnv(envName) {
+    setSelectedEnvs((prev) => {
+      const next = { ...prev };
+      if (envName in next) delete next[envName];
+      else next[envName] = defaultVmFor(envName);
+      return next;
+    });
+  }
+
+  async function loadPreview() {
+    setPreviewLoading(true);
+    try {
+      const p = await api.onboard.preview({ name, repoUrl, stack, environments: envArray() });
+      setPreview(p);
+    } catch (e) {
+      toast.error('Preview failed', e.message);
+    } finally {
+      setPreviewLoading(false);
+    }
+  }
+
+  async function confirm() {
+    try {
+      const r = await api.onboard.confirm({ name, repoUrl, stack, environments: envArray() });
+      setOnboardId(r.onboardingId);
+      setPhase('provisioning');
+    } catch (e) {
+      toast.error('Onboarding failed', e.message);
+    }
+  }
+
+  // ---- Gating ----
+  const canLeave = [
+    name.trim() && repoState.status === 'valid',
+    Boolean(stack) && !detecting,
+    envArray().length > 0 && envArray().every((e) => e.vmId),
+    Boolean(preview) && !previewLoading,
+    true,
+  ];
+
+  function goNext() {
+    if (!canLeave[step]) return;
+    const next = step + 1;
+    setStep(next);
+    if (next === 1 && !detection) runDetect();
+    if (next === 3) loadPreview();
+  }
+  const goBack = () => setStep((s) => Math.max(0, s - 1));
+
+  // ---- Progress polling (provisioning phase) ----
+  const progressQ = usePolling(
+    () => (onboardId ? api.onboard.progress(onboardId) : Promise.resolve(null)),
+    1200,
+    {
+      enabled: phase === 'provisioning' && Boolean(onboardId) && !doneRef.current,
+      deps: [onboardId, phase],
+    },
+  );
+  const progress = progressQ.data;
+  const finished = progress && (progress.status === 'done' || progress.status === 'failed');
+  if (finished) doneRef.current = true;
+
+  useEffect(() => {
+    if (progress?.status === 'done' && !doneRef.currentToast) {
+      doneRef.currentToast = true;
+      toast.success('Project onboarded', `${name} is ready on the dashboard.`);
+    }
+  }, [progress, name, toast]);
+
+  // ---- Render ----
+  if (phase === 'provisioning') {
+    return (
+      <>
+        <Topbar title="Onboarding" subtitle={`Setting up ${name}`} />
+        <div className="content">
+          <div className="content-narrow">
+            <div className="card card-pad">
+              <h2 style={{ marginBottom: 4 }}>Provisioning {name}</h2>
+              <p className="muted text-sm" style={{ marginTop: 0 }}>
+                Hang tight — this runs the setup pipeline, commits your files and registers the project.
+              </p>
+              <div className="mt-16">
+                <Tracker steps={progress?.steps || []} />
+              </div>
+
+              {progress?.status === 'done' && (
+                <div className="mt-24 flex gap-12">
+                  <button className="btn btn-primary" onClick={() => navigate('/')}>
+                    <IconCheck size={15} /> Go to dashboard
+                  </button>
+                  <button
+                    className="btn"
+                    onClick={() =>
+                      progress.projectId
+                        ? navigate(`/logs/${progress.projectId}`)
+                        : navigate('/')
+                    }
+                  >
+                    View logs
+                  </button>
+                </div>
+              )}
+              {progress?.status === 'failed' && (
+                <div className="mt-16">
+                  <div className="inline-error">Onboarding failed: {progress.error}</div>
+                  <button className="btn mt-8" onClick={() => { doneRef.current = false; setPhase('wizard'); }}>
+                    Back to wizard
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <Topbar title="Onboard app" subtitle="Wire a Bitbucket repo into a Jenkins deployment pipeline" />
+      <div className="content">
+        <div className="content-narrow">
+          <WizardSteps steps={STEP_LABELS} current={step} />
+
+          <div className="card card-pad">
+            {/* Step 1 — Repository */}
+            {step === 0 && (
+              <div>
+                <h2 style={{ marginBottom: 16 }}>Repository</h2>
+                <div className="field">
+                  <label className="label">App name</label>
+                  <input
+                    className="input"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="e.g. Loyalty Service"
+                  />
+                </div>
+                <div className="field">
+                  <label className="label">Bitbucket repository URL</label>
+                  <div className="input-row">
+                    <input
+                      className={`input ${repoState.status === 'invalid' ? 'is-error' : ''}`}
+                      value={repoUrl}
+                      onChange={(e) => onRepoChange(e.target.value)}
+                      placeholder="https://bitbucket.example.com/scm/PRJ/repo.git"
+                    />
+                    <button
+                      className="btn"
+                      onClick={validateRepo}
+                      disabled={!repoUrl || repoState.status === 'checking'}
+                    >
+                      {repoState.status === 'checking' ? <Spinner /> : 'Validate'}
+                    </button>
+                  </div>
+                  {repoState.status === 'valid' && (
+                    <div className="inline-ok">
+                      <IconCheck size={14} /> Found {repoState.data.project}/{repoState.data.repo} (default branch: {repoState.data.defaultBranch})
+                    </div>
+                  )}
+                  {repoState.status === 'invalid' && <div className="inline-error">{repoState.message}</div>}
+                  <div className="hint">Validated against the Bitbucket API before you continue.</div>
+                </div>
+              </div>
+            )}
+
+            {/* Step 2 — Stack */}
+            {step === 1 && (
+              <div>
+                <h2 style={{ marginBottom: 8 }}>Detected stack</h2>
+                {detecting ? (
+                  <div className="center-state"><Spinner /> <span className="muted">Scanning repository files…</span></div>
+                ) : (
+                  <>
+                    <p className="hint" style={{ marginTop: 0 }}>
+                      Signal files found: {detection?.detectedFiles?.length ? detection.detectedFiles.join(', ') : '—'}.
+                      Confirm or change the stack below.
+                    </p>
+                    <div className="choice-grid mt-16">
+                      {STACKS.map((s) => (
+                        <label key={s.value} className={`choice ${stack === s.value ? 'selected' : ''}`}>
+                          <input
+                            type="radio"
+                            name="stack"
+                            checked={stack === s.value}
+                            onChange={() => setStack(s.value)}
+                          />
+                          <div>
+                            <div className="choice-title">{s.label}</div>
+                            <div className="choice-sub">{s.hint}</div>
+                          </div>
+                        </label>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* Step 3 — Environments */}
+            {step === 2 && (
+              <div>
+                <h2 style={{ marginBottom: 8 }}>Environments</h2>
+                <p className="hint" style={{ marginTop: 0 }}>Select environments to create and assign a VM to each.</p>
+                <div className="stack-gap mt-16">
+                  {ALL_ENVS.map((envName) => {
+                    const selected = envName in selectedEnvs;
+                    return (
+                      <div key={envName} className={`card card-pad flex-between ${selected ? '' : ''}`} style={{ borderColor: selected ? 'var(--accent)' : 'var(--border)' }}>
+                        <label className="flex gap-12" style={{ alignItems: 'center', cursor: 'pointer' }}>
+                          <input type="checkbox" checked={selected} onChange={() => toggleEnv(envName)} style={{ width: 16, height: 16, accentColor: 'var(--accent)' }} />
+                          <div>
+                            <div className="choice-title">{envName}</div>
+                            <div className="choice-sub">{ENV_DESC[envName]}</div>
+                          </div>
+                        </label>
+                        {selected ? (
+                          <div style={{ minWidth: 280 }}>
+                            <select
+                              className="select"
+                              value={selectedEnvs[envName] || ''}
+                              onChange={(e) => setSelectedEnvs((prev) => ({ ...prev, [envName]: e.target.value }))}
+                            >
+                              <option value="" disabled>Select a VM…</option>
+                              {vms.map((v) => (
+                                <option key={v.id} value={v.id}>
+                                  {v.name} · {v.envType} · {v.host} {v.status === 'available' ? '' : '(in use)'}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        ) : (
+                          <span className="muted text-sm">Not selected</span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Step 4 — Preview */}
+            {step === 3 && (
+              <div>
+                <h2 style={{ marginBottom: 8 }}>Preview generated files</h2>
+                {previewLoading ? (
+                  <div className="center-state"><Spinner /> <span className="muted">Generating files…</span></div>
+                ) : preview ? (
+                  <>
+                    <p className="hint" style={{ marginTop: 0 }}>These files will be committed to your repository on confirm.</p>
+                    <div className="file-tabs mt-8">
+                      <button className={`file-tab ${fileTab === 'project.yml' ? 'active' : ''}`} onClick={() => setFileTab('project.yml')}>
+                        .jenkins/project.yml
+                      </button>
+                      <button className={`file-tab ${fileTab === 'Jenkinsfile' ? 'active' : ''}`} onClick={() => setFileTab('Jenkinsfile')}>
+                        Jenkinsfile
+                      </button>
+                    </div>
+                    <pre className="pre-file">{fileTab === 'project.yml' ? preview.projectYml : preview.jenkinsfile}</pre>
+                  </>
+                ) : (
+                  <div className="muted">No preview available.</div>
+                )}
+              </div>
+            )}
+
+            {/* Step 5 — Confirm */}
+            {step === 4 && (
+              <div>
+                <h2 style={{ marginBottom: 8 }}>Confirm</h2>
+                <p className="hint" style={{ marginTop: 0 }}>Review the configuration before provisioning.</p>
+                <div className="mt-16">
+                  <SummaryRow label="App name" value={name} />
+                  <SummaryRow label="Repository" value={repoUrl} />
+                  <SummaryRow label="Stack" value={stackLabel(stack)} />
+                  <SummaryRow
+                    label="Environments"
+                    value={envArray().map((e) => `${e.name} → ${vmName(e.vmId)}`).join(', ')}
+                  />
+                  <SummaryRow label="Files to commit" value=".jenkins/project.yml, Jenkinsfile" />
+                </div>
+                <div className="hint mt-16">
+                  On confirm, DeployHub provisions the VMs, triggers the Jenkins setup job, commits the files, and registers the project.
+                </div>
+              </div>
+            )}
+
+            <div className="wizard-actions">
+              <button className="btn" onClick={goBack} disabled={step === 0}>
+                <IconArrowLeft size={14} /> Back
+              </button>
+              {step < 4 ? (
+                <button className="btn btn-primary" onClick={goNext} disabled={!canLeave[step]}>
+                  Next <IconChevronRight size={14} />
+                </button>
+              ) : (
+                <button className="btn btn-primary" onClick={confirm}>
+                  <IconCheck size={15} /> Confirm & provision
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}

@@ -1,0 +1,25 @@
+import { Router } from 'express';
+import config from '../config.js';
+import store from '../db/store.js';
+import * as jenkins from '../services/jenkins.js';
+import * as bitbucket from '../services/bitbucket.js';
+
+const router = Router();
+
+router.get('/health', (req, res) => {
+  res.json({ status: 'ok', time: new Date().toISOString() });
+});
+
+// Powers the Settings screen — reports which integrations are live vs
+// simulated, without ever exposing tokens.
+router.get('/config', (req, res) => {
+  res.json({
+    integrations: {
+      jenkins: { mode: jenkins.isMock ? 'mock' : 'live', url: config.jenkins.url || null },
+      bitbucket: { mode: bitbucket.isMock ? 'mock' : 'live', url: config.bitbucket.url || null },
+      database: { mode: config.mock.database ? 'mock' : 'live', kind: store.kind },
+    },
+  });
+});
+
+export default router;

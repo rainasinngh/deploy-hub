@@ -1,0 +1,164 @@
+import { api } from '../api/client.js';
+import { usePolling } from '../hooks/usePolling.js';
+import Topbar from '../components/Topbar.jsx';
+import Spinner from '../components/Spinner.jsx';
+import EmptyState from '../components/EmptyState.jsx';
+import { IconServer, IconGitBranch, IconBox, IconRefresh, IconAlert, IconCheck } from '../lib/icons.jsx';
+
+const META = {
+  jenkins: {
+    label: 'Jenkins',
+    icon: IconServer,
+    desc: 'Triggers builds, runs the setup pipeline and streams console logs.',
+    envVars: ['JENKINS_URL', 'JENKINS_USER', 'JENKINS_TOKEN'],
+  },
+  bitbucket: {
+    label: 'Bitbucket',
+    icon: IconGitBranch,
+    desc: 'Validates repositories, detects the stack and commits pipeline files.',
+    envVars: ['BITBUCKET_URL', 'BITBUCKET_USER', 'BITBUCKET_TOKEN'],
+  },
+  database: {
+    label: 'Database',
+    icon: IconBox,
+    desc: 'Stores the project list and VM inventory.',
+    envVars: ['DATABASE_URL'],
+  },
+};
+const ORDER = ['jenkins', 'bitbucket', 'database'];
+
+function DetailRow({ label, value, mono }) {
+  return (
+    <div className="flex-between" style={{ padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
+      <span className="muted text-sm">{label}</span>
+      <span className={`text-sm ${mono ? 'mono' : 'fw-600'}`} style={{ textAlign: 'right', maxWidth: '70%', wordBreak: 'break-all' }}>
+        {value}
+      </span>
+    </div>
+  );
+}
+
+export default function Settings() {
+  const configQ = usePolling(() => api.config(), 0);
+  const cfg = configQ.data;
+  const integrations = cfg?.integrations;
+
+  const anyMock =
+    integrations && ORDER.some((k) => integrations[k]?.mode === 'mock');
+  const allLive =
+    integrations && ORDER.every((k) => integrations[k]?.mode === 'live');
+
+  return (
+    <>
+      <Topbar
+        title="Settings"
+        subtitle="Integration connectivity"
+        right={
+          <button className="btn btn-sm" onClick={configQ.refetch} title="Re-check">
+            <IconRefresh size={14} /> Re-check
+          </button>
+        }
+      />
+      <div className="content">
+        <div className="content-narrow">
+          {configQ.loading && !cfg ? (
+            <EmptyState title="Checking integrations…" icon={() => <Spinner />} />
+          ) : configQ.error ? (
+            <EmptyState icon={IconAlert} title="Couldn't reach the API">
+              {configQ.error.message}
+            </EmptyState>
+          ) : (
+            <>
+              {/* Mode banner */}
+              <div className="card card-pad" style={{ marginBottom: 16 }}>
+                {allLive ? (
+                  <div className="flex gap-12" style={{ alignItems: 'flex-start' }}>
+                    <span style={{ color: 'var(--green)', marginTop: 2 }}><IconCheck size={18} /></span>
+                    <div>
+                      <div className="fw-600">All integrations are live</div>
+                      <div className="muted text-sm">DeployHub is talking to your real Jenkins, Bitbucket and database.</div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex gap-12" style={{ alignItems: 'flex-start' }}>
+                    <span style={{ color: 'var(--amber)', marginTop: 2 }}><IconAlert size={18} /></span>
+                    <div>
+                      <div className="fw-600">Running in demo mode</div>
+                      <div className="muted text-sm">
+                        {anyMock
+                          ? 'Some integrations are simulated so the app runs end-to-end without external infrastructure. Deploys, logs and onboarding are realistic but not real. Set the environment variables below to connect the real services.'
+                          : 'Integration status.'}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Integration cards */}
+              <div className="stack-gap">
+                {ORDER.map((key) => {
+                  const info = integrations[key] || { mode: 'mock' };
+                  const meta = META[key];
+                  const Icon = meta.icon;
+                  const live = info.mode === 'live';
+                  return (
+                    <div key={key} className="card card-pad">
+                      <div className="flex-between" style={{ flexWrap: 'wrap', gap: 12 }}>
+                        <div className="flex gap-12" style={{ alignItems: 'center' }}>
+                          <span
+                            style={{
+                              display: 'inline-flex',
+                              width: 36,
+                              height: 36,
+                              borderRadius: 8,
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              background: 'var(--bg)',
+                              border: '1px solid var(--border)',
+                              color: 'var(--text-2)',
+                            }}
+                          >
+                            <Icon size={18} />
+                          </span>
+                          <div>
+                            <div className="fw-600">{meta.label}</div>
+                            <div className="muted text-sm">{meta.desc}</div>
+                          </div>
+                        </div>
+                        <span className={`badge-soft ${live ? 'live' : 'mock'}`}>{live ? 'Live' : 'Simulated'}</span>
+                      </div>
+
+                      <div className="mt-16">
+                        {key === 'database' ? (
+                          <DetailRow label="Store" value={info.kind || (live ? 'postgres' : 'in-memory')} />
+                        ) : (
+                          <DetailRow label="Endpoint" value={info.url || 'Not configured'} mono={Boolean(info.url)} />
+                        )}
+                        {!live && (
+                          <div className="hint mt-8">
+                            Set {meta.envVars.map((v, i) => (
+                              <span key={v}>
+                                <code className="mono">{v}</code>
+                                {i < meta.envVars.length - 1 ? ', ' : ''}
+                              </span>
+                            ))}{' '}
+                            in <code className="mono">server/.env</code> to connect a real {meta.label}.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="muted text-sm mt-16" style={{ textAlign: 'center' }}>
+                Configuration is read from <code className="mono">server/.env</code> — see{' '}
+                <code className="mono">server/.env.example</code>. Tokens are never sent to the browser.
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
