@@ -2,8 +2,6 @@
 
 > A self-service deployment console that wires **Bitbucket** repositories into **Jenkins** pipelines — onboard an app in five guided steps, then deploy to any environment and watch the build stream live.
 
-DeployHub gives teams a single dark-themed dashboard for the "last mile" of CI/CD: which projects exist, what's deployed where, whether each environment is green, and one-click (re)deploys with live console logs. It ships with a **fully simulated backend**, so the entire product runs end-to-end on a laptop with **zero external infrastructure** — then flips to real Jenkins, Bitbucket, and PostgreSQL the moment you supply credentials.
-
 ---
 
 
