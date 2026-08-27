@@ -4,6 +4,14 @@ import * as mock from './mockBitbucket.js';
 const USE_MOCK = config.mock.bitbucket;
 const BASE = config.bitbucket.url.replace(/\/+$/, '');
 
+// Bitbucket Cloud (bitbucket.org) and Bitbucket Server/Data Center are
+// different products with different APIs and different URL shapes
+// (workspace/repo vs project/repo). Detect which one BITBUCKET_URL points
+// at so we call the right API — the API host is always api.bitbucket.org
+// for Cloud, regardless of what BITBUCKET_URL itself is set to.
+export const isCloud = /bitbucket\.org/i.test(BASE);
+const CLOUD_API = 'https://api.bitbucket.org/2.0';
+
 function authHeader() {
   const { user, token } = config.bitbucket;
   if (user) {
@@ -13,13 +21,26 @@ function authHeader() {
   return `Bearer ${token}`;
 }
 
-// Accepts the common Bitbucket Server URL shapes:
-//   https://host/scm/PROJ/repo.git
-//   https://host/projects/PROJ/repos/repo/browse
-//   https://host/projects/PROJ/repos/repo
+// Accepts both Bitbucket Cloud and Server/Data Center repo URL shapes:
+//   Cloud:  https://bitbucket.org/workspace/repo.git
+//           git@bitbucket.org:workspace/repo.git
+//   Server: https://host/scm/PROJ/repo.git
+//           https://host/projects/PROJ/repos/repo
 export function parseRepoUrl(url) {
   if (!url || typeof url !== 'string') return null;
   const clean = url.trim();
+
+  if (isCloud) {
+    // SSH: git@bitbucket.org:workspace/repo.git
+    let m = clean.match(/^git@bitbucket\.org:([^/]+)\/([^/]+?)(?:\.git)?\/?$/i);
+    if (m) return { project: m[1], repo: m[2] };
+
+    // HTTPS: https://[user@]bitbucket.org/workspace/repo[.git][/anything]
+    m = clean.match(/bitbucket\.org\/(?:[^/@]+@)?([^/]+)\/([^/]+?)(?:\.git)?(?:\/.*)?$/i);
+    if (m) return { project: m[1], repo: m[2] };
+
+    return null;
+  }
 
   let m = clean.match(/\/scm\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/i);
   if (m) return { project: m[1].toUpperCase(), repo: m[2] };
@@ -30,8 +51,63 @@ export function parseRepoUrl(url) {
   return null;
 }
 
-// ── Live Bitbucket REST 1.0 calls ────────────────────────────────
-async function liveValidateRepo(project, repo) {
+// ── Live Bitbucket Cloud REST 2.0 calls ──────────────────────────
+async function cloudGetRepo(workspace, repoSlug) {
+  const res = await fetch(`${CLOUD_API}/repositories/${workspace}/${repoSlug}`, {
+    headers: { Authorization: authHeader() },
+  });
+  return res;
+}
+
+async function cloudValidateRepo(workspace, repoSlug) {
+  const res = await cloudGetRepo(workspace, repoSlug);
+  if (res.status === 404) return { valid: false, status: 404, message: 'Repository not found' };
+  if (res.status === 401 || res.status === 403) {
+    return { valid: false, status: res.status, message: 'Bitbucket rejected the credentials (check BITBUCKET_USER/BITBUCKET_TOKEN).' };
+  }
+  if (!res.ok) throw new Error(`Bitbucket ${res.status} validating ${workspace}/${repoSlug}`);
+  const data = await res.json();
+  return {
+    valid: true,
+    project: workspace,
+    repo: repoSlug,
+    name: data.name || repoSlug,
+    slug: data.slug || repoSlug,
+    scmId: data.scm || 'git',
+    defaultBranch: data.mainbranch?.name || 'main',
+  };
+}
+
+async function cloudListFiles(workspace, repoSlug) {
+  const repoRes = await cloudGetRepo(workspace, repoSlug);
+  if (!repoRes.ok) throw new Error(`Bitbucket ${repoRes.status} fetching ${workspace}/${repoSlug}`);
+  const repoData = await repoRes.json();
+  const branch = repoData.mainbranch?.name || 'main';
+
+  const res = await fetch(`${CLOUD_API}/repositories/${workspace}/${repoSlug}/src/${branch}/?pagelen=100`, {
+    headers: { Authorization: authHeader() },
+  });
+  if (!res.ok) throw new Error(`Bitbucket ${res.status} listing files for ${workspace}/${repoSlug}`);
+  const data = await res.json();
+  return (data.values || []).map((v) => v.path);
+}
+
+async function cloudCommitFile(workspace, repoSlug, path, content, message, branch = 'main') {
+  const form = new FormData();
+  form.append(path, content);
+  form.append('message', message);
+  form.append('branch', branch);
+  const res = await fetch(`${CLOUD_API}/repositories/${workspace}/${repoSlug}/src`, {
+    method: 'POST',
+    headers: { Authorization: authHeader() },
+    body: form,
+  });
+  if (!res.ok) throw new Error(`Bitbucket ${res.status} committing ${path}`);
+  return { committed: true, path, commitId: null };
+}
+
+// ── Live Bitbucket Server/Data Center REST 1.0 calls ─────────────
+async function serverValidateRepo(project, repo) {
   const res = await fetch(`${BASE}/rest/api/1.0/projects/${project}/repos/${repo}`, {
     headers: { Authorization: authHeader() },
   });
@@ -49,7 +125,7 @@ async function liveValidateRepo(project, repo) {
   };
 }
 
-async function liveListFiles(project, repo) {
+async function serverListFiles(project, repo) {
   const res = await fetch(`${BASE}/rest/api/1.0/projects/${project}/repos/${repo}/files?limit=1000`, {
     headers: { Authorization: authHeader() },
   });
@@ -58,7 +134,7 @@ async function liveListFiles(project, repo) {
   return data.values || [];
 }
 
-async function liveCommitFile(project, repo, path, content, message, branch = 'main') {
+async function serverCommitFile(project, repo, path, content, message, branch = 'main') {
   const form = new FormData();
   form.append('content', content);
   form.append('message', message);
@@ -70,6 +146,20 @@ async function liveCommitFile(project, repo, path, content, message, branch = 'm
   if (!res.ok) throw new Error(`Bitbucket ${res.status} committing ${path}`);
   const data = await res.json().catch(() => ({}));
   return { committed: true, path, commitId: data.id || null };
+}
+
+async function liveValidateRepo(project, repo) {
+  return isCloud ? cloudValidateRepo(project, repo) : serverValidateRepo(project, repo);
+}
+
+async function liveListFiles(project, repo) {
+  return isCloud ? cloudListFiles(project, repo) : serverListFiles(project, repo);
+}
+
+async function liveCommitFile(project, repo, path, content, message, branch) {
+  return isCloud
+    ? cloudCommitFile(project, repo, path, content, message, branch)
+    : serverCommitFile(project, repo, path, content, message, branch);
 }
 
 // ── Public interface (mock or live) ──────────────────────────────

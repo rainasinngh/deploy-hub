@@ -1,10 +1,11 @@
+import config from '../config.js';
 import { Router } from 'express';
 import store from '../db/store.js';
 import * as bitbucket from '../services/bitbucket.js';
 import * as jenkins from '../services/jenkins.js';
 import { detectStack, STACK_OPTIONS } from '../services/stackDetect.js';
 import { generateProjectYml, generateJenkinsfile } from '../services/templates.js';
-import { jobName, setupJobName } from '../utils/jobName.js';
+import { jobName } from '../utils/jobName.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { badRequest, notFoundError } from '../utils/ApiError.js';
 
@@ -114,11 +115,10 @@ async function processOnboarding(id, cfg) {
     // 2) Create Jenkins jobs via the setup pipeline
     await setStep(id, 'jenkins', { status: 'running' });
     await jenkins.triggerSetup(
-      setupJobName(cfg.name),
+      config.jenkins.setupJob,
       {
-        PROJECT: cfg.name,
+        PROJECT_NAME: cfg.name,
         REPO_URL: cfg.repoUrl,
-        STACK: cfg.stack,
         ENVIRONMENTS: environments.map((e) => e.name).join(','),
       },
       { by: 'you' },

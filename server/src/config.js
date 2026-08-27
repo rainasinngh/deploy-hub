@@ -8,6 +8,11 @@ const jenkins = {
   url: clean(process.env.JENKINS_URL) || '',
   user: clean(process.env.JENKINS_USER) || '',
   token: clean(process.env.JENKINS_TOKEN) || '',
+  // The single reusable Jenkins pipeline job that all new apps are
+  // onboarded through. It must already exist in Jenkins (e.g. created
+  // once via a seed job / Job DSL) — DeployHub only ever calls it with
+  // parameters, it never creates Jenkins jobs itself.
+  setupJob: clean(process.env.JENKINS_SETUP_JOB) || 'dsl-pipeline',
 };
 
 const bitbucket = {

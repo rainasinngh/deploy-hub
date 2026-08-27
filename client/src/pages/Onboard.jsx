@@ -239,7 +239,7 @@ export default function Onboard() {
                       className={`input ${repoState.status === 'invalid' ? 'is-error' : ''}`}
                       value={repoUrl}
                       onChange={(e) => onRepoChange(e.target.value)}
-                      placeholder="https://bitbucket.example.com/scm/PRJ/repo.git"
+                      placeholder="https://bitbucket.org/your-workspace/repo.git"
                     />
                     <button
                       className="btn"
