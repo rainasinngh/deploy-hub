@@ -2,7 +2,7 @@ import { IconCheck, IconX } from '../lib/icons.jsx';
 import Spinner from './Spinner.jsx';
 
 const stateText = (status) =>
-  ({ pending: 'Waiting', running: 'In progress', done: 'Done', failed: 'Failed' }[status] || status);
+  ({ pending: 'Waiting', manual: 'Approval required', running: 'In progress', done: 'Done', failed: 'Failed' }[status] || status);
 
 // Vertical progress tracker shown after onboarding confirm.
 export default function Tracker({ steps }) {
@@ -25,7 +25,7 @@ export default function Tracker({ steps }) {
             <div className="tracker-title">{s.label}</div>
             <div className="tracker-state">
               {stateText(s.status)}
-              {s.error ? ` — ${s.error}` : ''}
+              {s.error || s.message ? ` — ${s.error || s.message}` : ''}
             </div>
           </div>
         </div>

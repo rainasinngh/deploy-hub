@@ -1,0 +1,99 @@
+name: deployhub
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: deployhub
+      POSTGRES_USER: deployhub
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-deployhub-local}
+    volumes:
+      - deployhub-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U deployhub -d deployhub"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [deployhub-private]
+
+  seed:
+    build:
+      context: ./server
+    command: ["npm", "run", "seed"]
+    environment:
+      DATABASE_URL: postgresql://deployhub:${POSTGRES_PASSWORD:-deployhub-local}@postgres:5432/deployhub
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [deployhub-private]
+    restart: "no"
+
+  api:
+    build:
+      context: ./server
+    environment:
+      PORT: 4000
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
+      DATABASE_URL: postgresql://deployhub:${POSTGRES_PASSWORD:-deployhub-local}@postgres:5432/deployhub
+      JENKINS_URL: ${JENKINS_URL:-}
+      JENKINS_USER: ${JENKINS_USER:-}
+      JENKINS_TOKEN: ${JENKINS_TOKEN:-}
+      SETUP_JENKINS_URL: ${SETUP_JENKINS_URL:-}
+      SETUP_JENKINS_USER: ${SETUP_JENKINS_USER:-}
+      SETUP_JENKINS_TOKEN: ${SETUP_JENKINS_TOKEN:-}
+      DELIVERY_JENKINS_URL: ${DELIVERY_JENKINS_URL:-}
+      DELIVERY_JENKINS_USER: ${DELIVERY_JENKINS_USER:-}
+      DELIVERY_JENKINS_TOKEN: ${DELIVERY_JENKINS_TOKEN:-}
+      JENKINS_SETUP_JOB: ${JENKINS_SETUP_JOB:-setup-trigger}
+      DEPLOYHUB_PUBLIC_URL: ${DEPLOYHUB_PUBLIC_URL:-http://api:4000}
+      DEPLOYHUB_CALLBACK_TOKEN: ${DEPLOYHUB_CALLBACK_TOKEN:-}
+      BITBUCKET_URL: ${BITBUCKET_URL:-}
+      BITBUCKET_USER: ${BITBUCKET_USER:-}
+      BITBUCKET_TOKEN: ${BITBUCKET_TOKEN:-}
+      BITBUCKET_JENKINS_CREDENTIAL_ID: ${BITBUCKET_JENKINS_CREDENTIAL_ID:-}
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    networks: [deployhub-private]
+
+  web:
+    build:
+      context: ./client
+    ports:
+      - "${DEPLOYHUB_WEB_PORT:-5173}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks: [deployhub-private]
+
+  setup-jenkins:
+    image: jenkins/jenkins:lts-jdk21
+    profiles: [jenkins]
+    ports:
+      - "127.0.0.1:${SETUP_JENKINS_PORT:-8081}:8080"
+    volumes:
+      - setup-jenkins-home:/var/jenkins_home
+    networks: [deployhub-private]
+
+  delivery-jenkins:
+    image: jenkins/jenkins:lts-jdk21
+    profiles: [jenkins]
+    ports:
+      - "127.0.0.1:${DELIVERY_JENKINS_PORT:-8082}:8080"
+    volumes:
+      - delivery-jenkins-home:/var/jenkins_home
+    networks: [deployhub-private]
+
+volumes:
+  deployhub-db:
+  setup-jenkins-home:
+  delivery-jenkins-home:
+
+networks:
+  deployhub-private:
+    driver: bridge

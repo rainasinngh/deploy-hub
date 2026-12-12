@@ -44,6 +44,16 @@ export function createMemoryStore() {
       return clone(project);
     },
 
+    async addProjectEnvironments(id, environments) {
+      const project = projects.find((p) => p.id === id);
+      if (!project) return null;
+      for (const e of environments) {
+        if (project.environments.some((existing) => existing.name === e.name)) continue;
+        project.environments.push({ name: e.name, vmId: e.vmId, jobName: e.jobName });
+      }
+      return clone(project);
+    },
+
     async setProjectDeployMeta(id, { by, at }) {
       const p = projects.find((x) => x.id === id);
       if (p) {

@@ -9,3 +9,4 @@ export class ApiError extends Error {
 
 export const badRequest = (msg, details) => new ApiError(400, msg, details);
 export const notFoundError = (msg) => new ApiError(404, msg);
+export const unavailableError = (msg) => new ApiError(503, msg);

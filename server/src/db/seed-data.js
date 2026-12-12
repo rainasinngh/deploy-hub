@@ -8,12 +8,12 @@ const hrsAgo = (h) => new Date(Date.now() - h * 60 * 60 * 1000).toISOString();
 
 export function seedVms() {
   return [
-    { id: 'vm-qa-01', name: 'qa-runner-01', host: '10.20.1.11', envType: 'QA', status: 'in-use' },
-    { id: 'vm-qa-02', name: 'qa-runner-02', host: '10.20.1.12', envType: 'QA', status: 'available' },
-    { id: 'vm-uat-01', name: 'uat-runner-01', host: '10.20.2.11', envType: 'UAT', status: 'in-use' },
-    { id: 'vm-prod-01', name: 'prod-runner-01', host: '10.20.3.11', envType: 'PROD', status: 'in-use' },
-    { id: 'vm-prod-02', name: 'prod-runner-02', host: '10.20.3.12', envType: 'PROD', status: 'available' },
-    { id: 'vm-saas-01', name: 'saas-runner-01', host: '10.20.4.11', envType: 'QA-SAAS', status: 'available' },
+    { id: 'vm-qa-01', name: 'qa-runner-01', host: '10.20.1.11', envType: 'QA', agentLabel: 'qa-runner-01', status: 'in-use' },
+    { id: 'vm-qa-02', name: 'qa-runner-02', host: '10.20.1.12', envType: 'QA', agentLabel: 'qa-runner-02', status: 'available' },
+    { id: 'vm-uat-01', name: 'uat-runner-01', host: '10.20.2.11', envType: 'UAT', agentLabel: 'uat-runner-01', status: 'in-use' },
+    { id: 'vm-prod-01', name: 'prod-runner-01', host: '10.20.3.11', envType: 'PROD', agentLabel: 'prod-runner-01', status: 'in-use' },
+    { id: 'vm-prod-02', name: 'prod-runner-02', host: '10.20.3.12', envType: 'PROD', agentLabel: 'prod-runner-02', status: 'available' },
+    { id: 'vm-saas-01', name: 'saas-runner-01', host: '10.20.4.11', envType: 'QA-SAAS', agentLabel: 'saas-runner-01', status: 'available' },
   ];
 }
 

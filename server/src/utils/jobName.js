@@ -10,9 +10,11 @@ export function slugify(name) {
     .replace(/-{2,}/g, '-');
 }
 
-// A deploy job per environment, e.g. "checkout-service-QA".
+// A deploy job per environment under the project's Jenkins folder.
+// e.g. "checkout-service/checkout-service-QA".
 export function jobName(projectName, env) {
-  return `${slugify(projectName)}-${env}`;
+  const slug = slugify(projectName);
+  return `${slug}/${slug}-${env}`;
 }
 
 // The one-off pipeline that scaffolds a brand new project.

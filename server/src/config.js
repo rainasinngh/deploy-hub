@@ -4,21 +4,35 @@ dotenv.config();
 
 const clean = (v) => (typeof v === 'string' ? v.trim() : v);
 
+const jenkinsUser = clean(process.env.JENKINS_USER) || '';
+const jenkinsToken = clean(process.env.JENKINS_TOKEN) || '';
+const sharedJenkinsUrl = clean(process.env.JENKINS_URL) || '';
+const setupJenkinsUrl = clean(process.env.SETUP_JENKINS_URL) || sharedJenkinsUrl;
+const deliveryJenkinsUrl = clean(process.env.DELIVERY_JENKINS_URL) || sharedJenkinsUrl;
+
 const jenkins = {
-  url: clean(process.env.JENKINS_URL) || '',
-  user: clean(process.env.JENKINS_USER) || '',
-  token: clean(process.env.JENKINS_TOKEN) || '',
-  // The single reusable Jenkins pipeline job that all new apps are
-  // onboarded through. It must already exist in Jenkins (e.g. created
-  // once via a seed job / Job DSL) — DeployHub only ever calls it with
-  // parameters, it never creates Jenkins jobs itself.
-  setupJob: clean(process.env.JENKINS_SETUP_JOB) || 'dsl-pipeline',
+  // Setup Jenkins runs VM provisioning and configures jobs on Delivery Jenkins.
+  setup: {
+    url: setupJenkinsUrl,
+    user: clean(process.env.SETUP_JENKINS_USER) || jenkinsUser,
+    token: clean(process.env.SETUP_JENKINS_TOKEN) || jenkinsToken,
+    job: clean(process.env.JENKINS_SETUP_JOB) || 'setup-trigger',
+  },
+  // Delivery Jenkins runs each application's environment pipeline.
+  delivery: {
+    url: deliveryJenkinsUrl,
+    user: clean(process.env.DELIVERY_JENKINS_USER) || jenkinsUser,
+    token: clean(process.env.DELIVERY_JENKINS_TOKEN) || jenkinsToken,
+  },
+  callbackToken: clean(process.env.DEPLOYHUB_CALLBACK_TOKEN) || '',
+  deployHubUrl: clean(process.env.DEPLOYHUB_PUBLIC_URL) || '',
 };
 
 const bitbucket = {
   url: clean(process.env.BITBUCKET_URL) || '',
   user: clean(process.env.BITBUCKET_USER) || '',
   token: clean(process.env.BITBUCKET_TOKEN) || '',
+  jenkinsCredentialId: clean(process.env.BITBUCKET_JENKINS_CREDENTIAL_ID) || '',
 };
 
 const databaseUrl = clean(process.env.DATABASE_URL) || '';
@@ -38,7 +52,8 @@ const config = {
   bitbucket,
   databaseUrl,
   mock: {
-    jenkins: !jenkins.url,
+    setupJenkins: !jenkins.setup.url,
+    deliveryJenkins: !jenkins.delivery.url,
     bitbucket: !bitbucket.url,
     database: !databaseUrl,
   },

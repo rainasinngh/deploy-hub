@@ -35,6 +35,9 @@ export default function Onboard() {
   const toast = useToast();
 
   const [step, setStep] = useState(0);
+  const [operation, setOperation] = useState('new-project');
+  const [projects, setProjects] = useState([]);
+  const [existingProjectId, setExistingProjectId] = useState('');
   const [name, setName] = useState('');
   const [repoUrl, setRepoUrl] = useState('');
   const [repoState, setRepoState] = useState({ status: 'idle' }); // idle | checking | valid | invalid
@@ -42,6 +45,7 @@ export default function Onboard() {
   const [detection, setDetection] = useState(null);
   const [detecting, setDetecting] = useState(false);
   const [selectedEnvs, setSelectedEnvs] = useState({}); // { [envName]: vmId }
+  const [environmentOptions, setEnvironmentOptions] = useState({});
   const [vms, setVms] = useState([]);
   const [preview, setPreview] = useState(null);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -53,16 +57,42 @@ export default function Onboard() {
 
   useEffect(() => {
     api.vms().then(setVms).catch(() => setVms([]));
+    api.projects().then(setProjects).catch(() => setProjects([]));
   }, []);
 
-  const envArray = () => Object.entries(selectedEnvs).map(([envName, vmId]) => ({ name: envName, vmId }));
+  const envArray = () => Object.entries(selectedEnvs).map(([envName, vmId]) => ({
+    name: envName,
+    vmId,
+    vmSetup: environmentOptions[envName]?.vmSetup || 'existing',
+    branch: environmentOptions[envName]?.branch || '',
+    domain: environmentOptions[envName]?.domain || '',
+    secretsCredentialId: environmentOptions[envName]?.secretsCredentialId || '',
+  }));
   const vmName = (id) => vms.find((v) => v.id === id)?.name || id;
+  const selectedProject = projects.find((p) => p.id === existingProjectId);
 
   // ---- Step actions ----
   function onRepoChange(v) {
     setRepoUrl(v);
     setRepoState({ status: 'idle' });
     setDetection(null); // repo changed → detection is stale
+  }
+
+  function chooseProject(projectId) {
+    setExistingProjectId(projectId);
+    setSelectedEnvs({});
+    const project = projects.find((p) => p.id === projectId);
+    if (!project) {
+      setName('');
+      setRepoUrl('');
+      setStack(null);
+      setRepoState({ status: 'idle' });
+      return;
+    }
+    setName(project.name);
+    setRepoUrl(project.repoUrl);
+    setStack(project.stack);
+    setRepoState({ status: 'valid', data: { project: project.bitbucketProject, repo: project.bitbucketRepo } });
   }
 
   async function validateRepo() {
@@ -77,6 +107,7 @@ export default function Onboard() {
   }
 
   async function runDetect() {
+    if (operation === 'add-environment') return;
     setDetecting(true);
     try {
       const d = await api.onboard.detectStack(repoUrl);
@@ -101,12 +132,28 @@ export default function Onboard() {
       else next[envName] = defaultVmFor(envName);
       return next;
     });
+    setEnvironmentOptions((prev) => ({
+      ...prev,
+      [envName]: prev[envName] || {
+        vmSetup: 'existing',
+        branch: envName === 'QA' || envName === 'QA-SAAS' ? 'develop' : envName === 'UAT' ? 'release' : 'main',
+        domain: '',
+        secretsCredentialId: '',
+      },
+    }));
+  }
+
+  function updateEnvironment(envName, patch) {
+    setEnvironmentOptions((prev) => ({ ...prev, [envName]: { ...prev[envName], ...patch } }));
   }
 
   async function loadPreview() {
     setPreviewLoading(true);
     try {
-      const p = await api.onboard.preview({ name, repoUrl, stack, environments: envArray() });
+      const p = await api.onboard.preview({
+        name, repoUrl, stack, environments: envArray(),
+        operation, projectId: operation === 'add-environment' ? existingProjectId : undefined,
+      });
       setPreview(p);
     } catch (e) {
       toast.error('Preview failed', e.message);
@@ -117,7 +164,10 @@ export default function Onboard() {
 
   async function confirm() {
     try {
-      const r = await api.onboard.confirm({ name, repoUrl, stack, environments: envArray() });
+      const r = await api.onboard.confirm({
+        name, repoUrl, stack, environments: envArray(),
+        operation, projectId: operation === 'add-environment' ? existingProjectId : undefined,
+      });
       setOnboardId(r.onboardingId);
       setPhase('provisioning');
     } catch (e) {
@@ -138,7 +188,7 @@ export default function Onboard() {
     if (!canLeave[step]) return;
     const next = step + 1;
     setStep(next);
-    if (next === 1 && !detection) runDetect();
+    if (next === 1 && !detection && operation === 'new-project') runDetect();
     if (next === 3) loadPreview();
   }
   const goBack = () => setStep((s) => Math.max(0, s - 1));
@@ -224,12 +274,38 @@ export default function Onboard() {
               <div>
                 <h2 style={{ marginBottom: 16 }}>Repository</h2>
                 <div className="field">
+                  <label className="label">Setup type</label>
+                  <select
+                    className="select"
+                    value={operation}
+                    onChange={(e) => {
+                      setOperation(e.target.value);
+                      setExistingProjectId('');
+                      setName(''); setRepoUrl(''); setStack(null); setDetection(null);
+                    setRepoState({ status: 'idle' }); setSelectedEnvs({}); setEnvironmentOptions({});
+                    }}
+                  >
+                    <option value="new-project">Set up a new project</option>
+                    <option value="add-environment">Add an environment to an existing project</option>
+                  </select>
+                </div>
+                {operation === 'add-environment' && (
+                  <div className="field">
+                    <label className="label">Existing project</label>
+                    <select className="select" value={existingProjectId} onChange={(e) => chooseProject(e.target.value)}>
+                      <option value="">Select a project…</option>
+                      {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                    </select>
+                  </div>
+                )}
+                <div className="field">
                   <label className="label">App name</label>
                   <input
                     className="input"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="e.g. Loyalty Service"
+                    readOnly={operation === 'add-environment'}
                   />
                 </div>
                 <div className="field">
@@ -240,22 +316,25 @@ export default function Onboard() {
                       value={repoUrl}
                       onChange={(e) => onRepoChange(e.target.value)}
                       placeholder="https://bitbucket.org/your-workspace/repo.git"
+                      readOnly={operation === 'add-environment'}
                     />
-                    <button
+                    {operation === 'new-project' && <button
                       className="btn"
                       onClick={validateRepo}
                       disabled={!repoUrl || repoState.status === 'checking'}
                     >
                       {repoState.status === 'checking' ? <Spinner /> : 'Validate'}
-                    </button>
+                    </button>}
                   </div>
                   {repoState.status === 'valid' && (
                     <div className="inline-ok">
-                      <IconCheck size={14} /> Found {repoState.data.project}/{repoState.data.repo} (default branch: {repoState.data.defaultBranch})
+                      <IconCheck size={14} /> {operation === 'add-environment'
+                        ? `Using ${repoState.data.project || name} / ${repoState.data.repo || repoUrl}`
+                        : `Found ${repoState.data.project}/${repoState.data.repo} (default branch: ${repoState.data.defaultBranch})`}
                     </div>
                   )}
                   {repoState.status === 'invalid' && <div className="inline-error">{repoState.message}</div>}
-                  <div className="hint">Validated against the Bitbucket API before you continue.</div>
+                  <div className="hint">{operation === 'add-environment' ? 'Repository details are inherited from the selected project.' : 'Validated against the Bitbucket API before you continue.'}</div>
                 </div>
               </div>
             )}
@@ -280,6 +359,7 @@ export default function Onboard() {
                             name="stack"
                             checked={stack === s.value}
                             onChange={() => setStack(s.value)}
+                            disabled={operation === 'add-environment'}
                           />
                           <div>
                             <div className="choice-title">{s.label}</div>
@@ -297,12 +377,14 @@ export default function Onboard() {
             {step === 2 && (
               <div>
                 <h2 style={{ marginBottom: 8 }}>Environments</h2>
-                <p className="hint" style={{ marginTop: 0 }}>Select environments to create and assign a VM to each.</p>
+                <p className="hint" style={{ marginTop: 0 }}>
+                  {operation === 'add-environment' ? 'Choose environments this project does not have yet and assign a target VM.' : 'Select environments to create and assign a VM to each.'}
+                </p>
                 <div className="stack-gap mt-16">
-                  {ALL_ENVS.map((envName) => {
+                  {ALL_ENVS.filter((envName) => operation !== 'add-environment' || !selectedProject?.environments.some((e) => e.name === envName)).map((envName) => {
                     const selected = envName in selectedEnvs;
                     return (
-                      <div key={envName} className={`card card-pad flex-between ${selected ? '' : ''}`} style={{ borderColor: selected ? 'var(--accent)' : 'var(--border)' }}>
+                      <div key={envName} className="card card-pad" style={{ borderColor: selected ? 'var(--accent)' : 'var(--border)' }}>
                         <label className="flex gap-12" style={{ alignItems: 'center', cursor: 'pointer' }}>
                           <input type="checkbox" checked={selected} onChange={() => toggleEnv(envName)} style={{ width: 16, height: 16, accentColor: 'var(--accent)' }} />
                           <div>
@@ -311,19 +393,34 @@ export default function Onboard() {
                           </div>
                         </label>
                         {selected ? (
-                          <div style={{ minWidth: 280 }}>
-                            <select
-                              className="select"
-                              value={selectedEnvs[envName] || ''}
-                              onChange={(e) => setSelectedEnvs((prev) => ({ ...prev, [envName]: e.target.value }))}
-                            >
-                              <option value="" disabled>Select a VM…</option>
-                              {vms.map((v) => (
-                                <option key={v.id} value={v.id}>
-                                  {v.name} · {v.envType} · {v.host} {v.status === 'available' ? '' : '(in use)'}
-                                </option>
-                              ))}
-                            </select>
+                          <div className="mt-16" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+                            <div className="field">
+                              <label className="label">Target VM</label>
+                              <select className="select" value={selectedEnvs[envName] || ''} onChange={(e) => setSelectedEnvs((prev) => ({ ...prev, [envName]: e.target.value }))}>
+                                <option value="" disabled>Select a VM…</option>
+                                {vms.map((v) => <option key={v.id} value={v.id}>{v.name} · {v.host}</option>)}
+                              </select>
+                            </div>
+                            <div className="field">
+                              <label className="label">Server state</label>
+                              <select className="select" value={environmentOptions[envName]?.vmSetup || 'existing'} onChange={(e) => updateEnvironment(envName, { vmSetup: e.target.value })}>
+                                <option value="existing">Existing VM (agent already configured)</option>
+                                <option value="new">New VM (provision; agent registration stays manual)</option>
+                              </select>
+                            </div>
+                            <div className="field">
+                              <label className="label">Deployment branch</label>
+                              <input className="input" value={environmentOptions[envName]?.branch || ''} onChange={(e) => updateEnvironment(envName, { branch: e.target.value })} placeholder="e.g. develop" />
+                            </div>
+                            <div className="field">
+                              <label className="label">Domain (optional)</label>
+                              <input className="input" value={environmentOptions[envName]?.domain || ''} onChange={(e) => updateEnvironment(envName, { domain: e.target.value })} placeholder="app.example.com" />
+                            </div>
+                            <div className="field">
+                              <label className="label">Jenkins secrets credential ID</label>
+                              <input className="input" value={environmentOptions[envName]?.secretsCredentialId || ''} onChange={(e) => updateEnvironment(envName, { secretsCredentialId: e.target.value })} placeholder="app-qa-env" />
+                              <div className="hint">Reference only. Secret values stay in Jenkins credentials.</div>
+                            </div>
                           </div>
                         ) : (
                           <span className="muted text-sm">Not selected</span>
@@ -343,7 +440,7 @@ export default function Onboard() {
                   <div className="center-state"><Spinner /> <span className="muted">Generating files…</span></div>
                 ) : preview ? (
                   <>
-                    <p className="hint" style={{ marginTop: 0 }}>These files will be committed to your repository on confirm.</p>
+                    <p className="hint" style={{ marginTop: 0 }}>The setup pipeline adds the shared-library Jenkinsfile and project environment config to the repository.</p>
                     <div className="file-tabs mt-8">
                       <button className={`file-tab ${fileTab === 'project.yml' ? 'active' : ''}`} onClick={() => setFileTab('project.yml')}>
                         .jenkins/project.yml
@@ -366,17 +463,20 @@ export default function Onboard() {
                 <h2 style={{ marginBottom: 8 }}>Confirm</h2>
                 <p className="hint" style={{ marginTop: 0 }}>Review the configuration before provisioning.</p>
                 <div className="mt-16">
+                  <SummaryRow label="Setup type" value={operation === 'new-project' ? 'New project' : 'Add environment'} />
                   <SummaryRow label="App name" value={name} />
                   <SummaryRow label="Repository" value={repoUrl} />
                   <SummaryRow label="Stack" value={stackLabel(stack)} />
                   <SummaryRow
                     label="Environments"
-                    value={envArray().map((e) => `${e.name} → ${vmName(e.vmId)}`).join(', ')}
+                    value={envArray().map((e) => `${e.name} → ${vmName(e.vmId)} (${e.vmSetup} VM, ${e.branch})`).join(', ')}
                   />
-                  <SummaryRow label="Files to commit" value=".jenkins/project.yml, Jenkinsfile" />
+                  <SummaryRow label="Domains" value={envArray().filter((e) => e.domain).map((e) => `${e.name}: ${e.domain}`).join(', ') || 'Not configured'} />
+                  <SummaryRow label="Environment secrets" value="Jenkins credential references; values stay in Jenkins" />
+                  <SummaryRow label="Pipeline files" value=".jenkins/project.yml, Jenkinsfile (devops-psl shared library)" />
                 </div>
                 <div className="hint mt-16">
-                  On confirm, DeployHub provisions the VMs, triggers the Jenkins setup job, commits the files, and registers the project.
+                  On confirm, DeployHub sends this request to Setup Jenkins. That pipeline coordinates Ansible, agent readiness, Delivery Jenkins job creation, the first deployment, and health verification. DNS and SSL follow after approval.
                 </div>
               </div>
             )}

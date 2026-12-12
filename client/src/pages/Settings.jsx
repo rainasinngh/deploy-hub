@@ -6,17 +6,23 @@ import EmptyState from '../components/EmptyState.jsx';
 import { IconServer, IconGitBranch, IconBox, IconRefresh, IconAlert, IconCheck } from '../lib/icons.jsx';
 
 const META = {
-  jenkins: {
-    label: 'Jenkins',
+  setupJenkins: {
+    label: 'Setup Jenkins',
     icon: IconServer,
-    desc: 'Triggers builds, runs the setup pipeline and streams console logs.',
-    envVars: ['JENKINS_URL', 'JENKINS_USER', 'JENKINS_TOKEN'],
+    desc: 'Runs Ansible setup and configures Delivery Jenkins jobs.',
+    envVars: ['SETUP_JENKINS_URL', 'SETUP_JENKINS_USER', 'SETUP_JENKINS_TOKEN', 'DEPLOYHUB_PUBLIC_URL', 'DEPLOYHUB_CALLBACK_TOKEN'],
+  },
+  deliveryJenkins: {
+    label: 'Delivery Jenkins',
+    icon: IconServer,
+    desc: 'Runs per-project pipelines and provides deployment status and logs.',
+    envVars: ['DELIVERY_JENKINS_URL', 'DELIVERY_JENKINS_USER', 'DELIVERY_JENKINS_TOKEN'],
   },
   bitbucket: {
     label: 'Bitbucket',
     icon: IconGitBranch,
-    desc: 'Validates repositories, detects the stack and commits pipeline files.',
-    envVars: ['BITBUCKET_URL', 'BITBUCKET_USER', 'BITBUCKET_TOKEN'],
+    desc: 'Validates repositories and detects the application stack.',
+    envVars: ['BITBUCKET_URL', 'BITBUCKET_USER', 'BITBUCKET_TOKEN', 'BITBUCKET_JENKINS_CREDENTIAL_ID'],
   },
   database: {
     label: 'Database',
@@ -25,7 +31,7 @@ const META = {
     envVars: ['DATABASE_URL'],
   },
 };
-const ORDER = ['jenkins', 'bitbucket', 'database'];
+const ORDER = ['setupJenkins', 'deliveryJenkins', 'bitbucket', 'database'];
 
 function DetailRow({ label, value, mono }) {
   return (
@@ -76,7 +82,7 @@ export default function Settings() {
                     <span style={{ color: 'var(--green)', marginTop: 2 }}><IconCheck size={18} /></span>
                     <div>
                       <div className="fw-600">All integrations are live</div>
-                      <div className="muted text-sm">DeployHub is talking to your real Jenkins, Bitbucket and database.</div>
+                        <div className="muted text-sm">DeployHub is talking to Setup Jenkins, Delivery Jenkins, Bitbucket and the database.</div>
                     </div>
                   </div>
                 ) : (

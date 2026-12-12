@@ -31,9 +31,9 @@ async function main() {
     console.log('Seeding VM inventory…');
     for (const vm of seedVms()) {
       await pool.query(
-        `INSERT INTO vms (id, name, host, env_type, status) VALUES ($1,$2,$3,$4,$5)
-         ON CONFLICT (id) DO NOTHING`,
-        [vm.id, vm.name, vm.host, vm.envType, vm.status],
+        `INSERT INTO vms (id, name, host, env_type, agent_label, status) VALUES ($1,$2,$3,$4,$5,$6)
+         ON CONFLICT (id) DO UPDATE SET agent_label = EXCLUDED.agent_label`,
+        [vm.id, vm.name, vm.host, vm.envType, vm.agentLabel, vm.status],
       );
     }
 

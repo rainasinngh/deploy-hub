@@ -15,7 +15,15 @@ router.get('/health', (req, res) => {
 router.get('/config', (req, res) => {
   res.json({
     integrations: {
-      jenkins: { mode: jenkins.isMock ? 'mock' : 'live', url: config.jenkins.url || null },
+      setupJenkins: {
+        mode: jenkins.isSetupMock ? 'mock' : 'live',
+        url: config.jenkins.setup.url || null,
+        job: config.jenkins.setup.job,
+      },
+      deliveryJenkins: {
+        mode: jenkins.isDeliveryMock ? 'mock' : 'live',
+        url: config.jenkins.delivery.url || null,
+      },
       bitbucket: { mode: bitbucket.isMock ? 'mock' : 'live', url: config.bitbucket.url || null },
       database: { mode: config.mock.database ? 'mock' : 'live', kind: store.kind },
     },

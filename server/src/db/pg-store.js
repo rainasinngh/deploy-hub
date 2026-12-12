@@ -20,7 +20,7 @@ export function createPgStore() {
   });
 
   const mapEnv = (r) => ({ name: r.name, vmId: r.vm_id, jobName: r.job_name });
-  const mapVm = (r) => ({ id: r.id, name: r.name, host: r.host, envType: r.env_type, status: r.status });
+  const mapVm = (r) => ({ id: r.id, name: r.name, host: r.host, envType: r.env_type, agentLabel: r.agent_label || r.name, status: r.status });
   const mapDeploy = (r) => ({
     id: r.id,
     projectId: r.project_id,
@@ -81,6 +81,27 @@ export function createPgStore() {
         }
         await client.query('COMMIT');
         return this.getProject(project.id);
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
+
+    async addProjectEnvironments(id, environments) {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        for (const e of environments) {
+          await client.query(
+            `INSERT INTO environments (project_id, name, vm_id, job_name)
+             VALUES ($1,$2,$3,$4) ON CONFLICT (project_id, name) DO NOTHING`,
+            [id, e.name, e.vmId || null, e.jobName],
+          );
+        }
+        await client.query('COMMIT');
+        return this.getProject(id);
       } catch (err) {
         await client.query('ROLLBACK');
         throw err;

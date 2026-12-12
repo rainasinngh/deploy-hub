@@ -6,8 +6,11 @@ CREATE TABLE IF NOT EXISTS vms (
   name        TEXT NOT NULL,
   host        TEXT NOT NULL,
   env_type    TEXT NOT NULL,
+  agent_label TEXT,
   status      TEXT NOT NULL DEFAULT 'available'
 );
+
+ALTER TABLE vms ADD COLUMN IF NOT EXISTS agent_label TEXT;
 
 CREATE TABLE IF NOT EXISTS projects (
   id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),

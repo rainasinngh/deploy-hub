@@ -7,7 +7,8 @@ import { detectStack, STACK_OPTIONS } from '../services/stackDetect.js';
 import { generateProjectYml, generateJenkinsfile } from '../services/templates.js';
 import { jobName } from '../utils/jobName.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
-import { badRequest, notFoundError } from '../utils/ApiError.js';
+import { badRequest, notFoundError, unavailableError } from '../utils/ApiError.js';
+import { timingSafeEqual } from 'node:crypto';
 
 const router = Router();
 
@@ -15,7 +16,16 @@ const VALID_ENVS = ['QA', 'UAT', 'PROD', 'QA-SAAS'];
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 // Visible pacing for the progress tracker in mock mode; live mode is
 // paced by real API latency plus a small floor.
-const STEP_DELAY = jenkins.isMock ? 1400 : 400;
+const STEP_DELAY = jenkins.isSetupMock ? 1400 : 400;
+const CALLBACK_STEPS = new Set(['vm', 'agent', 'repo', 'pipeline', 'deploy', 'verify']);
+
+function validCallbackToken(value) {
+  const expected = config.jenkins.callbackToken;
+  if (!expected || !value) return false;
+  const suppliedBuffer = Buffer.from(value);
+  const expectedBuffer = Buffer.from(expected);
+  return suppliedBuffer.length === expectedBuffer.length && timingSafeEqual(suppliedBuffer, expectedBuffer);
+}
 
 // POST /api/onboard/validate-repo  { repoUrl }
 router.post(
@@ -47,47 +57,108 @@ router.post(
 );
 
 function validateConfig(body) {
-  const { name, repoUrl, stack, environments } = body || {};
+  const { name, repoUrl, stack, environments, operation = 'new-project', projectId } = body || {};
+  if (!['new-project', 'add-environment'].includes(operation)) throw badRequest('operation must be new-project or add-environment');
   if (!name || !name.trim()) throw badRequest('App name is required');
   if (!repoUrl || !repoUrl.trim()) throw badRequest('Repository URL is required');
   if (!STACK_OPTIONS.includes(stack)) throw badRequest(`stack must be one of: ${STACK_OPTIONS.join(', ')}`);
   if (!Array.isArray(environments) || environments.length === 0) {
     throw badRequest('Select at least one environment');
   }
+  const seenEnvironments = new Set();
   for (const e of environments) {
+    if (seenEnvironments.has(e.name)) throw badRequest(`Environment "${e.name}" was selected more than once`);
+    seenEnvironments.add(e.name);
     if (!VALID_ENVS.includes(e.name)) throw badRequest(`Invalid environment "${e.name}"`);
     if (!e.vmId) throw badRequest(`Select a VM for the ${e.name} environment`);
+    if (e.vmSetup && !['new', 'existing'].includes(e.vmSetup)) {
+      throw badRequest(`vmSetup for ${e.name} must be 'new' or 'existing'`);
+    }
+    if (e.domain && !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i.test(e.domain)) {
+      throw badRequest(`Invalid domain for ${e.name}`);
+    }
+    if (e.agentLabel && !/^[a-zA-Z0-9_.-]{1,128}$/.test(e.agentLabel)) {
+      throw badRequest(`Invalid Jenkins agent label for ${e.name}`);
+    }
   }
-  return { name: name.trim(), repoUrl: repoUrl.trim(), stack, environments };
+  return {
+    name: name.trim(),
+    repoUrl: repoUrl.trim(),
+    stack,
+    operation,
+    projectId: projectId || null,
+    environments: environments.map((e) => ({
+      ...e,
+      vmSetup: e.vmSetup || 'existing',
+      branch: (e.branch || '').trim(),
+      domain: (e.domain || '').trim(),
+      secretsCredentialId: (e.secretsCredentialId || '').trim(),
+      agentLabel: (e.agentLabel || '').trim(),
+    })),
+  };
+}
+
+async function resolveConfig(body) {
+  const cfg = validateConfig(body);
+  if (!jenkins.isSetupMock && cfg.stack === 'docker') {
+    throw badRequest('Generic Docker setup is not supported by the current Ansible roles. Select the application language stack or add a generic Docker role to the ops repo.');
+  }
+  for (const e of cfg.environments) {
+    if (!await store.getVm(e.vmId)) throw badRequest(`Unknown VM "${e.vmId}" for ${e.name}`);
+  }
+  if (cfg.operation === 'new-project') return cfg;
+  if (!cfg.projectId) throw badRequest('projectId is required when adding an environment');
+  const project = await store.getProject(cfg.projectId);
+  if (!project) throw notFoundError('Project to extend was not found');
+  const existingEnvNames = new Set(project.environments.map((e) => e.name));
+  for (const e of cfg.environments) {
+    if (existingEnvNames.has(e.name)) throw badRequest(`${e.name} already exists for this project`);
+  }
+  return {
+    ...cfg,
+    name: project.name,
+    repoUrl: project.repoUrl,
+    stack: project.stack,
+    existingEnvironments: project.environments,
+  };
 }
 
 async function withVmNames(environments) {
   const vms = await store.listVms();
   const byId = new Map(vms.map((v) => [v.id, v]));
-  return environments.map((e) => ({ ...e, vmName: byId.get(e.vmId)?.name || e.vmId }));
+  return environments.map((e) => {
+    const vm = byId.get(e.vmId);
+    return { ...e, vmName: vm?.name || e.vmId, agentLabel: vm?.agentLabel || vm?.name || e.vmId };
+  });
 }
 
 // POST /api/onboard/preview — render the files that will be committed.
 router.post(
   '/onboard/preview',
   asyncHandler(async (req, res) => {
-    const cfg = validateConfig(req.body);
+    const cfg = await resolveConfig(req.body);
     const environments = await withVmNames(cfg.environments);
+    const allEnvironments = cfg.operation === 'add-environment'
+      ? await withVmNames([...cfg.existingEnvironments, ...cfg.environments])
+      : environments;
     res.json({
-      projectYml: generateProjectYml({ ...cfg, environments }),
-      jenkinsfile: generateJenkinsfile({ ...cfg, environments }),
+      projectYml: generateProjectYml({ ...cfg, environments: allEnvironments }),
+      jenkinsfile: generateJenkinsfile({ ...cfg, environments: allEnvironments }),
       files: ['.jenkins/project.yml', 'Jenkinsfile'],
     });
   }),
 );
 
-// The three (+1) tracker steps shown after confirm.
+// Each setup-trigger stage reports progress to the callback endpoint.
 function initialSteps() {
   return [
-    { key: 'provision', label: 'Provisioning VMs', status: 'pending' },
-    { key: 'jenkins', label: 'Creating Jenkins jobs', status: 'pending' },
-    { key: 'commit', label: 'Committing files to repo', status: 'pending' },
-    { key: 'register', label: 'Registering project', status: 'pending' },
+    { key: 'vm', label: 'Preparing project directories and VM', status: 'pending' },
+    { key: 'agent', label: 'Jenkins agent readiness (new VM registration is manual)', status: 'pending' },
+    { key: 'repo', label: 'Cloning repo and setting environment', status: 'pending' },
+    { key: 'pipeline', label: 'Configuring Delivery Jenkins jobs', status: 'pending' },
+    { key: 'deploy', label: 'Running first deployment', status: 'pending' },
+    { key: 'verify', label: 'Verifying containers and health', status: 'pending' },
+    { key: 'exposure', label: 'DNS and SSL (after approval)', status: 'manual' },
   ];
 }
 
@@ -98,62 +169,87 @@ async function setStep(id, key, patch) {
   await store.updateOnboarding(id, { steps });
 }
 
-// Background worker that walks the tracker steps and performs the real
-// (or simulated) provisioning, Jenkins setup, commits and registration.
+async function registerCompletedProject(id, cfg) {
+  const rec = await store.getOnboarding(id);
+  if (!rec || rec.projectId) return rec?.projectId || null;
+  if (cfg.operation === 'add-environment') {
+    await store.addProjectEnvironments(cfg.projectId, cfg.environments.map((e) => ({
+      name: e.name,
+      vmId: e.vmId,
+      jobName: jobName(cfg.name, e.name),
+    })));
+    return cfg.projectId;
+  }
+  const parsed = bitbucket.parseRepoUrl(cfg.repoUrl);
+  const project = await store.createProject({
+    name: cfg.name,
+    stack: cfg.stack,
+    repoUrl: cfg.repoUrl,
+    bitbucketProject: parsed?.project,
+    bitbucketRepo: parsed?.repo,
+    environments: cfg.environments.map((e) => ({
+      name: e.name,
+      vmId: e.vmId,
+      jobName: jobName(cfg.name, e.name),
+    })),
+  });
+  await store.updateOnboarding(id, { projectId: project.id });
+  return project.id;
+}
+
+// In mock mode, walk the real workflow stages so the demo stays usable.
+// Live mode waits for setup-trigger Jenkins to post authenticated updates.
 async function processOnboarding(id, cfg) {
   try {
     const environments = await withVmNames(cfg.environments);
-
-    // 1) Provision VMs
-    await setStep(id, 'provision', { status: 'running' });
-    for (const e of environments) {
-      if (e.vmId) await store.setVmStatus(e.vmId, 'in-use');
+    if (jenkins.isSetupMock) {
+      for (const key of ['vm', 'agent', 'repo', 'pipeline', 'deploy', 'verify']) {
+        await setStep(id, key, { status: 'running' });
+        await delay(STEP_DELAY);
+        await setStep(id, key, { status: 'done' });
+      }
+      for (const e of environments) await store.setVmStatus(e.vmId, 'in-use');
+      await registerCompletedProject(id, cfg);
+      await store.updateOnboarding(id, { status: 'done' });
+      return;
     }
-    await delay(STEP_DELAY);
-    await setStep(id, 'provision', { status: 'done' });
 
-    // 2) Create Jenkins jobs via the setup pipeline
-    await setStep(id, 'jenkins', { status: 'running' });
-    await jenkins.triggerSetup(
-      config.jenkins.setupJob,
-      {
-        PROJECT_NAME: cfg.name,
-        REPO_URL: cfg.repoUrl,
-        ENVIRONMENTS: environments.map((e) => e.name).join(','),
-      },
-      { by: 'you' },
-    );
-    await delay(STEP_DELAY);
-    await setStep(id, 'jenkins', { status: 'done' });
-
-    // 3) Commit generated files to the repo
-    await setStep(id, 'commit', { status: 'running' });
-    const parsed = bitbucket.parseRepoUrl(cfg.repoUrl);
-    const jenkinsfile = generateJenkinsfile({ ...cfg, environments });
-    const projectYml = generateProjectYml({ ...cfg, environments });
-    await bitbucket.commitFile(parsed.project, parsed.repo, 'Jenkinsfile', jenkinsfile, 'Add Jenkinsfile (via DeployHub)');
-    await bitbucket.commitFile(parsed.project, parsed.repo, '.jenkins/project.yml', projectYml, 'Add project.yml (via DeployHub)');
-    await delay(STEP_DELAY);
-    await setStep(id, 'commit', { status: 'done' });
-
-    // 4) Register the project so it appears on the dashboard
-    await setStep(id, 'register', { status: 'running' });
-    const created = await store.createProject({
-      name: cfg.name,
-      stack: cfg.stack,
-      repoUrl: cfg.repoUrl,
-      bitbucketProject: parsed.project,
-      bitbucketRepo: parsed.repo,
-      environments: cfg.environments.map((e) => ({
+    const vmMap = new Map((await store.listVms()).map((v) => [v.id, v]));
+    const requestPayload = {
+      requestId: id,
+      operation: cfg.operation,
+      project: { id: cfg.projectId, name: cfg.name, stack: cfg.stack, repoUrl: cfg.repoUrl, containerized: true },
+      environments: environments.map((e) => ({
         name: e.name,
         vmId: e.vmId,
-        jobName: jobName(cfg.name, e.name),
+        host: vmMap.get(e.vmId)?.host,
+        vmSetup: e.vmSetup,
+        agentLabel: e.agentLabel || e.vmName,
+        branch: e.branch || undefined,
+        domain: e.domain || undefined,
+        secretsCredentialId: e.secretsCredentialId || undefined,
       })),
-    });
-    await delay(STEP_DELAY);
-    await setStep(id, 'register', { status: 'done' });
-
-    await store.updateOnboarding(id, { status: 'done', projectId: created.id });
+      generatedFiles: {
+        '.jenkins/project.yml': generateProjectYml({ ...cfg, environments: cfg.operation === 'add-environment'
+          ? await withVmNames([...cfg.existingEnvironments, ...cfg.environments])
+          : environments }),
+        Jenkinsfile: generateJenkinsfile({ ...cfg, environments: cfg.operation === 'add-environment'
+          ? await withVmNames([...cfg.existingEnvironments, ...cfg.environments])
+          : environments }),
+      },
+    };
+    await setStep(id, 'vm', { status: 'running' });
+    const triggered = await jenkins.triggerSetup(config.jenkins.setup.job, {
+      DEPLOYHUB_REQUEST_ID: id,
+      OPERATION: requestPayload.operation,
+      PROJECT_NAME: cfg.name,
+      STACK: cfg.stack,
+      REPOSITORY_URL: cfg.repoUrl,
+      BITBUCKET_CREDENTIAL_ID: config.bitbucket.jenkinsCredentialId,
+      DEPLOYHUB_BASE_URL: config.jenkins.deployHubUrl,
+      REQUEST_JSON: JSON.stringify(requestPayload),
+    }, { by: 'you' });
+    await store.updateOnboarding(id, { setupQueueUrl: triggered.queueUrl || null });
   } catch (err) {
     const rec = await store.getOnboarding(id);
     if (rec) {
@@ -167,18 +263,63 @@ async function processOnboarding(id, cfg) {
 router.post(
   '/onboard/confirm',
   asyncHandler(async (req, res) => {
-    const cfg = validateConfig(req.body);
+    const cfg = await resolveConfig(req.body);
+    if (!jenkins.isSetupMock && (!config.jenkins.deployHubUrl || !config.jenkins.callbackToken)) {
+      throw unavailableError('Live setup requires DEPLOYHUB_PUBLIC_URL and DEPLOYHUB_CALLBACK_TOKEN so Jenkins can report progress.');
+    }
+    if (!jenkins.isSetupMock && !bitbucket.isMock) {
+      const parsed = bitbucket.parseRepoUrl(cfg.repoUrl);
+      const files = parsed ? await bitbucket.listFiles(parsed.project, parsed.repo) : [];
+      const rootFiles = new Set(files.map((file) => String(file).split('/').pop()));
+      const missing = ['Dockerfile', 'docker-compose.yml'].filter((file) => !rootFiles.has(file));
+      if (missing.length) {
+        throw badRequest(`The repository must include ${missing.join(' and ')} before setup, as required by the deployment SOP.`);
+      }
+    }
     const rec = await store.createOnboarding({
       name: cfg.name,
       repoUrl: cfg.repoUrl,
       stack: cfg.stack,
       environments: cfg.environments,
+      config: cfg,
       status: 'running',
       steps: initialSteps(),
     });
     // Fire-and-forget; the client polls the progress endpoint.
     processOnboarding(rec.id, cfg);
     res.status(202).json({ onboardingId: rec.id, steps: rec.steps, status: rec.status });
+  }),
+);
+
+// POST /api/onboard/:id/events — authenticated stage updates from setup-trigger Jenkins.
+router.post(
+  '/onboard/:id/events',
+  asyncHandler(async (req, res) => {
+    if (!validCallbackToken(req.get('x-deployhub-callback-token'))) {
+      return res.status(401).json({ error: 'Invalid callback credentials' });
+    }
+    const rec = await store.getOnboarding(req.params.id);
+    if (!rec) throw notFoundError('Onboarding not found');
+    const { step, status, message } = req.body || {};
+    if (!CALLBACK_STEPS.has(step)) throw badRequest(`step must be one of: ${[...CALLBACK_STEPS].join(', ')}`);
+    if (!['running', 'done', 'failed'].includes(status)) throw badRequest('status must be running, done, or failed');
+    if (rec.status === 'done' || rec.status === 'failed') {
+      return res.json({ ok: true, status: rec.status });
+    }
+
+    await setStep(rec.id, step, {
+      status,
+      ...(message ? { message: String(message).slice(0, 500) } : {}),
+      ...(status === 'failed' && message ? { error: String(message).slice(0, 500) } : {}),
+    });
+    if (status === 'failed') {
+      await store.updateOnboarding(rec.id, { status: 'failed', error: String(message || `${step} failed`).slice(0, 500) });
+    } else if (step === 'verify' && status === 'done') {
+      const cfg = rec.config;
+      const projectId = await registerCompletedProject(rec.id, cfg);
+      await store.updateOnboarding(rec.id, { status: 'done', projectId });
+    }
+    res.json({ ok: true });
   }),
 );
 
