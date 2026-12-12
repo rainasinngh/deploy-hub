@@ -3,14 +3,16 @@ import { statusLabel } from '../lib/format.js';
 // A clickable environment pill coloured by its live Jenkins status.
 export default function StatusBadge({ env, status, building, onClick, title }) {
   return (
-    <span
+    <button
+      type="button"
       className={`env-badge is-${status}`}
       onClick={onClick}
-      role={onClick ? 'button' : undefined}
+      disabled={!onClick}
       title={title || `${env}: ${statusLabel(status)}`}
+      aria-label={`${env}: ${statusLabel(status)}${onClick ? ', view logs' : ''}`}
     >
       <span className={`dot ${building ? 'pulse' : ''}`} />
-      {env}
-    </span>
+      <span>{env}</span><span className="env-status-label">{statusLabel(status)}</span>
+    </button>
   );
 }

@@ -68,7 +68,7 @@ export default function Dashboard() {
     <>
       <Topbar
         title="Dashboard"
-        subtitle="Deployment status across all projects"
+        subtitle="A live view of your application releases"
         right={
           <button className="btn btn-sm" onClick={refetch} title="Refresh now">
             <IconRefresh size={14} /> Refresh
@@ -81,7 +81,7 @@ export default function Dashboard() {
         <div className="card">
           <div className="panel-head">
             <div className="flex gap-12" style={{ alignItems: 'center' }}>
-              <span className="panel-title">Projects</span>
+              <span className="panel-title">Applications</span>
               <span className="badge-soft">{filtered.length}</span>
             </div>
             <div className="toolbar">

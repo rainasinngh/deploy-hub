@@ -7,7 +7,7 @@ const items = [
   { to: '/settings', label: 'Settings', Icon: IconSettings },
 ];
 
-export default function Sidebar() {
+export default function Sidebar({ onNavigate }) {
   return (
     <aside className="sidebar">
       <div className="brand">
@@ -16,7 +16,7 @@ export default function Sidebar() {
       </div>
       <nav className="nav">
         {items.map(({ to, label, Icon, end }) => (
-          <NavLink key={to} to={to} end={end} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
+          <NavLink key={to} to={to} end={end} onClick={onNavigate} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
             <Icon />
             <span>{label}</span>
           </NavLink>
