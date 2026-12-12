@@ -67,6 +67,7 @@ export default function Onboard() {
     branch: environmentOptions[envName]?.branch || '',
     domain: environmentOptions[envName]?.domain || '',
     secretsCredentialId: environmentOptions[envName]?.secretsCredentialId || '',
+    mysqlVersion: environmentOptions[envName]?.mysqlVersion || '8.0',
   }));
   const vmName = (id) => vms.find((v) => v.id === id)?.name || id;
   const selectedProject = projects.find((p) => p.id === existingProjectId);
@@ -139,6 +140,7 @@ export default function Onboard() {
         branch: envName === 'QA' || envName === 'QA-SAAS' ? 'develop' : envName === 'UAT' ? 'release' : 'main',
         domain: '',
         secretsCredentialId: '',
+        mysqlVersion: '8.0',
       },
     }));
   }
@@ -413,6 +415,11 @@ export default function Onboard() {
                               <input className="input" value={environmentOptions[envName]?.branch || ''} onChange={(e) => updateEnvironment(envName, { branch: e.target.value })} placeholder="e.g. develop" />
                             </div>
                             <div className="field">
+                              <label className="label">MySQL version</label>
+                              <input className="input" value={environmentOptions[envName]?.mysqlVersion || '8.0'} onChange={(e) => updateEnvironment(envName, { mysqlVersion: e.target.value })} placeholder="8.0" />
+                              <div className="hint">Used when Ansible provisions the database on a new VM.</div>
+                            </div>
+                            <div className="field">
                               <label className="label">Domain (optional)</label>
                               <input className="input" value={environmentOptions[envName]?.domain || ''} onChange={(e) => updateEnvironment(envName, { domain: e.target.value })} placeholder="app.example.com" />
                             </div>
@@ -440,7 +447,7 @@ export default function Onboard() {
                   <div className="center-state"><Spinner /> <span className="muted">Generating files…</span></div>
                 ) : preview ? (
                   <>
-                    <p className="hint" style={{ marginTop: 0 }}>The setup pipeline adds the shared-library Jenkinsfile and project environment config to the repository.</p>
+                    <p className="hint" style={{ marginTop: 0 }}>Review the generated app files and the per-environment variables DeployHub will pass to Ansible. No project values are loaded from an Ansible var.yml file.</p>
                     <div className="file-tabs mt-8">
                       <button className={`file-tab ${fileTab === 'project.yml' ? 'active' : ''}`} onClick={() => setFileTab('project.yml')}>
                         .jenkins/project.yml
@@ -448,8 +455,11 @@ export default function Onboard() {
                       <button className={`file-tab ${fileTab === 'Jenkinsfile' ? 'active' : ''}`} onClick={() => setFileTab('Jenkinsfile')}>
                         Jenkinsfile
                       </button>
+                      <button className={`file-tab ${fileTab === 'ansibleVars' ? 'active' : ''}`} onClick={() => setFileTab('ansibleVars')}>
+                        Ansible variables
+                      </button>
                     </div>
-                    <pre className="pre-file">{fileTab === 'project.yml' ? preview.projectYml : preview.jenkinsfile}</pre>
+                    <pre className="pre-file">{fileTab === 'project.yml' ? preview.projectYml : fileTab === 'Jenkinsfile' ? preview.jenkinsfile : JSON.stringify(preview.ansibleVars, null, 2)}</pre>
                   </>
                 ) : (
                   <div className="muted">No preview available.</div>

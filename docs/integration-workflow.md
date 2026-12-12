@@ -19,9 +19,9 @@ Setup Jenkins and Delivery Jenkins can initially be two controllers. DeployHub c
 
 ## New project flow
 
-1. The developer submits the repository, stack, environment, target VM, VM state, branch, optional domain, and Jenkins credential ID for environment values.
+1. The developer submits the repository, stack, environment, target VM, VM state, branch, MySQL version, optional domain, and Jenkins credential ID for environment values. DeployHub derives the project user/group names and normalized environment name.
 2. DeployHub stores the request and triggers Setup Jenkins' `setup-trigger` job with `DEPLOYHUB_REQUEST_ID`, `PROJECT_NAME`, `STACK`, `REPOSITORY_URL`, and `REQUEST_JSON`.
-3. Setup Jenkins checks out the ops repository. It translates each environment's `vmSetup` to Ansible's `server_state` (`new` or `existing`) and runs the project setup playbook on the selected host.
+3. Setup Jenkins checks out the ops repository. For each environment, it writes the request's `ansibleVars` to a temporary JSON file in its workspace and runs `ansible-playbook ... -e @<that-file>`. The Ansible playbook must not load a project `var.yml`; `server_state` is supplied by onboarding as `new` or `existing`.
 4. For a new VM, pause after Ansible and have an operator register the VM as a Delivery Jenkins SSH agent using the SSH details already maintained in Jenkins/VM inventory. Use the selected VM's name as its default agent label; resume setup after it is online. Existing VM mode verifies that expected agent is already online.
 5. The setup pipeline clones the application repo into `/var/www/html/{env}/{project-name}`, provisions its project user/group and directories, supplies `.env` and `.docker.env` from Jenkins credentials, and configures Docker/Nginx according to the SOP.
 6. The pipeline uses the Job DSL from the ops repo to create the project folder and one Delivery Jenkins job per environment. Each job points at the application repo and that environment's branch; the app Jenkinsfile calls `commonPipeline` from `devops-psl`.
@@ -52,13 +52,29 @@ For an existing project, the wizard selects that project and submits `operation:
       "agentLabel": "qa-runner-02",
       "branch": "develop",
       "domain": "payments-qa.example.com",
-      "secretsCredentialId": "payments-qa-env"
+      "secretsCredentialId": "payments-qa-env",
+      "mysqlVersion": "8.0",
+      "ansibleVars": {
+        "server_state": "existing",
+        "project_type": "nodejs",
+        "dockerize": "y",
+        "mysql_version": "8.0",
+        "username": "payments-api",
+        "groupname": "payments-api",
+        "repo": "https://bitbucket.example/scm/PAY/payments-api.git",
+        "branch": "develop",
+        "project_name": "payments-api",
+        "ENV": "qa",
+        "domain": "payments-qa.example.com"
+      }
     }
   ]
 }
 ```
 
 The credential ID is a reference only. Jenkins retrieves secret values from its credentials store and writes them on the target host with restrictive permissions. Never put secret values in `REQUEST_JSON`, Jenkins parameters, generated files committed to Git, or DeployHub's database.
+
+`ansibleVars` is the complete non-secret input contract for the current Ansible playbook. DeployHub derives values that should be consistent (project name, Unix username/group, environment name, stack-to-role mapping) and collects environment-specific values such as server state, branch, MySQL version, and domain. Setup Jenkins passes this object as Ansible extra vars, not by checking a values file into either repository. Keep database passwords and application environment contents in Jenkins credentials. If the Ansible role needs secret database inputs such as `db_user`, `db_pass`, or `db_name`, Setup Jenkins must resolve those from a Jenkins credential and pass them through a protected temporary vars file (`0600`, removed in `finally`) or an equivalent secret mechanism; do not add them to `ansibleVars` or `REQUEST_JSON`.
 
 The setup job can also read `DEPLOYHUB_REQUEST_ID`, `PROJECT_NAME`, `STACK`, `REPOSITORY_URL`, and `DEPLOYHUB_BASE_URL` as top-level parameters. `REQUEST_JSON` is authoritative for all per-environment settings.
 

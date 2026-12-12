@@ -4,8 +4,8 @@ import store from '../db/store.js';
 import * as bitbucket from '../services/bitbucket.js';
 import * as jenkins from '../services/jenkins.js';
 import { detectStack, STACK_OPTIONS } from '../services/stackDetect.js';
-import { generateProjectYml, generateJenkinsfile } from '../services/templates.js';
-import { jobName } from '../utils/jobName.js';
+import { branchForEnv, generateProjectYml, generateJenkinsfile } from '../services/templates.js';
+import { jobName, slugify } from '../utils/jobName.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { badRequest, notFoundError, unavailableError } from '../utils/ApiError.js';
 import { timingSafeEqual } from 'node:crypto';
@@ -13,6 +13,7 @@ import { timingSafeEqual } from 'node:crypto';
 const router = Router();
 
 const VALID_ENVS = ['QA', 'UAT', 'PROD', 'QA-SAAS'];
+const ANSIBLE_STACK = { 'php-laravel': 'php', nodejs: 'nodejs', java: 'java', wordpress: 'wordpress' };
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 // Visible pacing for the progress tracker in mock mode; live mode is
 // paced by real API latency plus a small floor.
@@ -77,6 +78,9 @@ function validateConfig(body) {
     if (e.domain && !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i.test(e.domain)) {
       throw badRequest(`Invalid domain for ${e.name}`);
     }
+    if (e.mysqlVersion && !/^\d+(?:\.\d+){0,2}$/.test(String(e.mysqlVersion).trim())) {
+      throw badRequest(`Invalid MySQL version for ${e.name}`);
+    }
     if (e.agentLabel && !/^[a-zA-Z0-9_.-]{1,128}$/.test(e.agentLabel)) {
       throw badRequest(`Invalid Jenkins agent label for ${e.name}`);
     }
@@ -94,6 +98,7 @@ function validateConfig(body) {
       domain: (e.domain || '').trim(),
       secretsCredentialId: (e.secretsCredentialId || '').trim(),
       agentLabel: (e.agentLabel || '').trim(),
+      mysqlVersion: (e.mysqlVersion || '8.0').trim(),
     })),
   };
 }
@@ -102,6 +107,9 @@ async function resolveConfig(body) {
   const cfg = validateConfig(body);
   if (!jenkins.isSetupMock && cfg.stack === 'docker') {
     throw badRequest('Generic Docker setup is not supported by the current Ansible roles. Select the application language stack or add a generic Docker role to the ops repo.');
+  }
+  if (!ANSIBLE_STACK[cfg.stack]) {
+    throw badRequest(`Stack "${cfg.stack}" has no matching Ansible project role.`);
   }
   for (const e of cfg.environments) {
     if (!await store.getVm(e.vmId)) throw badRequest(`Unknown VM "${e.vmId}" for ${e.name}`);
@@ -132,6 +140,23 @@ async function withVmNames(environments) {
   });
 }
 
+function ansibleVarsFor(cfg, env) {
+  const projectName = slugify(cfg.name);
+  return {
+    server_state: env.vmSetup,
+    project_type: ANSIBLE_STACK[cfg.stack],
+    dockerize: 'y',
+    mysql_version: env.mysqlVersion || '8.0',
+    username: projectName,
+    groupname: projectName,
+    repo: cfg.repoUrl,
+    branch: env.branch || branchForEnv(env.name),
+    project_name: projectName,
+    ENV: env.name.toLowerCase(),
+    domain: env.domain || '',
+  };
+}
+
 // POST /api/onboard/preview — render the files that will be committed.
 router.post(
   '/onboard/preview',
@@ -144,6 +169,7 @@ router.post(
     res.json({
       projectYml: generateProjectYml({ ...cfg, environments: allEnvironments }),
       jenkinsfile: generateJenkinsfile({ ...cfg, environments: allEnvironments }),
+      ansibleVars: Object.fromEntries(environments.map((e) => [e.name, ansibleVarsFor(cfg, e)])),
       files: ['.jenkins/project.yml', 'Jenkinsfile'],
     });
   }),
@@ -228,6 +254,7 @@ async function processOnboarding(id, cfg) {
         branch: e.branch || undefined,
         domain: e.domain || undefined,
         secretsCredentialId: e.secretsCredentialId || undefined,
+        ansibleVars: ansibleVarsFor(cfg, e),
       })),
       generatedFiles: {
         '.jenkins/project.yml': generateProjectYml({ ...cfg, environments: cfg.operation === 'add-environment'

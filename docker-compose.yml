@@ -31,6 +31,8 @@ services:
   api:
     build:
       context: ./server
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       PORT: 4000
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
