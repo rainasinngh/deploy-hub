@@ -72,14 +72,24 @@ function validateConfig(body) {
     seenEnvironments.add(e.name);
     if (!VALID_ENVS.includes(e.name)) throw badRequest(`Invalid environment "${e.name}"`);
     if (!e.vmId) throw badRequest(`Select a VM for the ${e.name} environment`);
+    const appEnvCredentialId = String(e.appEnvCredentialId || e.secretsCredentialId || '').trim();
+    const dockerEnvCredentialId = String(e.dockerEnvCredentialId || '').trim();
+    if (stack === 'php-laravel' && (!appEnvCredentialId || !dockerEnvCredentialId)) {
+      throw badRequest(`PHP / Laravel requires Jenkins Secret file credential IDs for both .env and .docker.env in ${e.name}`);
+    }
+    if (stack === 'java' && !dockerEnvCredentialId) {
+      throw badRequest(`Java requires a Jenkins Secret file credential ID for .docker.env in ${e.name}`);
+    }
     if (e.vmSetup && !['new', 'existing'].includes(e.vmSetup)) {
       throw badRequest(`vmSetup for ${e.name} must be 'new' or 'existing'`);
     }
     if (e.domain && !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i.test(e.domain)) {
       throw badRequest(`Invalid domain for ${e.name}`);
     }
-    if (e.mysqlVersion && !/^\d+(?:\.\d+){0,2}$/.test(String(e.mysqlVersion).trim())) {
-      throw badRequest(`Invalid MySQL version for ${e.name}`);
+    for (const [field, value] of [['webPort', e.webPort], ['phpPort', e.phpPort]]) {
+      if (value !== undefined && (!/^\d+$/.test(String(value)) || Number(value) < 1 || Number(value) > 65535)) {
+        throw badRequest(`Invalid ${field} for ${e.name}; use a port from 1 to 65535`);
+      }
     }
     if (e.agentLabel && !/^[a-zA-Z0-9_.-]{1,128}$/.test(e.agentLabel)) {
       throw badRequest(`Invalid Jenkins agent label for ${e.name}`);
@@ -96,9 +106,11 @@ function validateConfig(body) {
       vmSetup: e.vmSetup || 'existing',
       branch: (e.branch || '').trim(),
       domain: (e.domain || '').trim(),
-      secretsCredentialId: (e.secretsCredentialId || '').trim(),
+      appEnvCredentialId: (e.appEnvCredentialId || e.secretsCredentialId || '').trim(),
+      dockerEnvCredentialId: (e.dockerEnvCredentialId || '').trim(),
       agentLabel: (e.agentLabel || '').trim(),
-      mysqlVersion: (e.mysqlVersion || '8.0').trim(),
+      webPort: Number(e.webPort || 3000),
+      phpPort: Number(e.phpPort || 9000),
     })),
   };
 }
@@ -146,7 +158,6 @@ function ansibleVarsFor(cfg, env) {
     server_state: env.vmSetup,
     project_type: ANSIBLE_STACK[cfg.stack],
     dockerize: 'y',
-    mysql_version: env.mysqlVersion || '8.0',
     username: projectName,
     groupname: projectName,
     repo: cfg.repoUrl,
@@ -154,6 +165,8 @@ function ansibleVarsFor(cfg, env) {
     project_name: projectName,
     ENV: env.name.toLowerCase(),
     domain: env.domain || '',
+    ...(cfg.stack === 'nodejs' || cfg.stack === 'java' ? { WEB_PORT: env.webPort || 3000 } : {}),
+    ...(cfg.stack === 'php-laravel' ? { PHP_PORT: env.phpPort || 9000 } : {}),
   };
 }
 
@@ -253,7 +266,8 @@ async function processOnboarding(id, cfg) {
         agentLabel: e.agentLabel || e.vmName,
         branch: e.branch || undefined,
         domain: e.domain || undefined,
-        secretsCredentialId: e.secretsCredentialId || undefined,
+        appEnvCredentialId: e.appEnvCredentialId || undefined,
+        dockerEnvCredentialId: e.dockerEnvCredentialId || undefined,
         ansibleVars: ansibleVarsFor(cfg, e),
       })),
       generatedFiles: {

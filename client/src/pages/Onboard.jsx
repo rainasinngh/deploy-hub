@@ -66,8 +66,10 @@ export default function Onboard() {
     vmSetup: environmentOptions[envName]?.vmSetup || 'existing',
     branch: environmentOptions[envName]?.branch || '',
     domain: environmentOptions[envName]?.domain || '',
-    secretsCredentialId: environmentOptions[envName]?.secretsCredentialId || '',
-    mysqlVersion: environmentOptions[envName]?.mysqlVersion || '8.0',
+    appEnvCredentialId: environmentOptions[envName]?.appEnvCredentialId || '',
+    dockerEnvCredentialId: environmentOptions[envName]?.dockerEnvCredentialId || '',
+    webPort: environmentOptions[envName]?.webPort || '3000',
+    phpPort: environmentOptions[envName]?.phpPort || '9000',
   }));
   const vmName = (id) => vms.find((v) => v.id === id)?.name || id;
   const selectedProject = projects.find((p) => p.id === existingProjectId);
@@ -139,8 +141,10 @@ export default function Onboard() {
         vmSetup: 'existing',
         branch: envName === 'QA' || envName === 'QA-SAAS' ? 'develop' : envName === 'UAT' ? 'release' : 'main',
         domain: '',
-        secretsCredentialId: '',
-        mysqlVersion: '8.0',
+        appEnvCredentialId: '',
+        dockerEnvCredentialId: '',
+        webPort: '3000',
+        phpPort: '9000',
       },
     }));
   }
@@ -414,19 +418,28 @@ export default function Onboard() {
                               <label className="label">Deployment branch</label>
                               <input className="input" value={environmentOptions[envName]?.branch || ''} onChange={(e) => updateEnvironment(envName, { branch: e.target.value })} placeholder="e.g. develop" />
                             </div>
-                            <div className="field">
-                              <label className="label">MySQL version</label>
-                              <input className="input" value={environmentOptions[envName]?.mysqlVersion || '8.0'} onChange={(e) => updateEnvironment(envName, { mysqlVersion: e.target.value })} placeholder="8.0" />
-                              <div className="hint">Used when Ansible provisions the database on a new VM.</div>
-                            </div>
+                            {['nodejs', 'java'].includes(stack) && <div className="field">
+                              <label className="label">Application port</label>
+                              <input className="input" type="number" min="1" max="65535" value={environmentOptions[envName]?.webPort || '3000'} onChange={(e) => updateEnvironment(envName, { webPort: e.target.value })} />
+                              <div className="hint">Used by the generated Nginx proxy for this stack.</div>
+                            </div>}
+                            {stack === 'php-laravel' && <div className="field">
+                              <label className="label">PHP-FPM port</label>
+                              <input className="input" type="number" min="1" max="65535" value={environmentOptions[envName]?.phpPort || '9000'} onChange={(e) => updateEnvironment(envName, { phpPort: e.target.value })} />
+                              <div className="hint">Used by the generated Nginx configuration.</div>
+                            </div>}
                             <div className="field">
                               <label className="label">Domain (optional)</label>
                               <input className="input" value={environmentOptions[envName]?.domain || ''} onChange={(e) => updateEnvironment(envName, { domain: e.target.value })} placeholder="app.example.com" />
                             </div>
                             <div className="field">
-                              <label className="label">Jenkins secrets credential ID</label>
-                              <input className="input" value={environmentOptions[envName]?.secretsCredentialId || ''} onChange={(e) => updateEnvironment(envName, { secretsCredentialId: e.target.value })} placeholder="app-qa-env" />
-                              <div className="hint">Reference only. Secret values stay in Jenkins credentials.</div>
+                              <label className="label">Application .env Jenkins credential ID</label>
+                              <input className="input" value={environmentOptions[envName]?.appEnvCredentialId || ''} onChange={(e) => updateEnvironment(envName, { appEnvCredentialId: e.target.value })} placeholder="app-qa-env-file" />
+                            </div>
+                            <div className="field">
+                              <label className="label">Docker .docker.env Jenkins credential ID</label>
+                              <input className="input" value={environmentOptions[envName]?.dockerEnvCredentialId || ''} onChange={(e) => updateEnvironment(envName, { dockerEnvCredentialId: e.target.value })} placeholder="app-qa-docker-env-file" />
+                              <div className="hint">Use Jenkins Secret file credentials. Secret contents are never sent to DeployHub.</div>
                             </div>
                           </div>
                         ) : (
@@ -482,7 +495,7 @@ export default function Onboard() {
                     value={envArray().map((e) => `${e.name} → ${vmName(e.vmId)} (${e.vmSetup} VM, ${e.branch})`).join(', ')}
                   />
                   <SummaryRow label="Domains" value={envArray().filter((e) => e.domain).map((e) => `${e.name}: ${e.domain}`).join(', ') || 'Not configured'} />
-                  <SummaryRow label="Environment secrets" value="Jenkins credential references; values stay in Jenkins" />
+                  <SummaryRow label="Environment files" value="Jenkins Secret file references for .env and .docker.env; contents stay in Jenkins" />
                   <SummaryRow label="Pipeline files" value=".jenkins/project.yml, Jenkinsfile (devops-psl shared library)" />
                 </div>
                 <div className="hint mt-16">

@@ -19,7 +19,7 @@ Setup Jenkins and Delivery Jenkins can initially be two controllers. DeployHub c
 
 ## New project flow
 
-1. The developer submits the repository, stack, environment, target VM, VM state, branch, MySQL version, optional domain, and Jenkins credential ID for environment values. DeployHub derives the project user/group names and normalized environment name.
+1. The developer submits the repository, stack, environment, target VM, VM state, branch, stack-specific application port, optional domain, and Jenkins Secret file credential IDs for `.env` and `.docker.env`. DeployHub derives the project user/group names and normalized environment name.
 2. DeployHub stores the request and triggers Setup Jenkins' `setup-trigger` job with `DEPLOYHUB_REQUEST_ID`, `PROJECT_NAME`, `STACK`, `REPOSITORY_URL`, and `REQUEST_JSON`.
 3. Setup Jenkins checks out the ops repository. For each environment, it writes the request's `ansibleVars` to a temporary JSON file in its workspace and runs `ansible-playbook ... -e @<that-file>`. The Ansible playbook must not load a project `var.yml`; `server_state` is supplied by onboarding as `new` or `existing`.
 4. For a new VM, pause after Ansible and have an operator register the VM as a Delivery Jenkins SSH agent using the SSH details already maintained in Jenkins/VM inventory. Use the selected VM's name as its default agent label; resume setup after it is online. Existing VM mode verifies that expected agent is already online.
@@ -52,29 +52,46 @@ For an existing project, the wizard selects that project and submits `operation:
       "agentLabel": "qa-runner-02",
       "branch": "develop",
       "domain": "payments-qa.example.com",
-      "secretsCredentialId": "payments-qa-env",
-      "mysqlVersion": "8.0",
+      "appEnvCredentialId": "payments-qa-env-file",
+      "dockerEnvCredentialId": "payments-qa-docker-env-file",
       "ansibleVars": {
         "server_state": "existing",
         "project_type": "nodejs",
         "dockerize": "y",
-        "mysql_version": "8.0",
         "username": "payments-api",
         "groupname": "payments-api",
         "repo": "https://bitbucket.example/scm/PAY/payments-api.git",
         "branch": "develop",
         "project_name": "payments-api",
         "ENV": "qa",
-        "domain": "payments-qa.example.com"
+        "domain": "payments-qa.example.com",
+        "WEB_PORT": 3000
       }
     }
   ]
 }
 ```
 
-The credential ID is a reference only. Jenkins retrieves secret values from its credentials store and writes them on the target host with restrictive permissions. Never put secret values in `REQUEST_JSON`, Jenkins parameters, generated files committed to Git, or DeployHub's database.
+Credential IDs are references only. Setup Jenkins binds each Secret file credential as `DEPLOYHUB_APP_ENV_FILE` and `DEPLOYHUB_DOCKER_ENV_FILE` while running Ansible. Ansible copies those files to the selected VM with mode `0600`. Never put secret values in `REQUEST_JSON`, Jenkins parameters, generated files committed to Git, or DeployHub's database.
 
-`ansibleVars` is the complete non-secret input contract for the current Ansible playbook. DeployHub derives values that should be consistent (project name, Unix username/group, environment name, stack-to-role mapping) and collects environment-specific values such as server state, branch, MySQL version, and domain. Setup Jenkins passes this object as Ansible extra vars, not by checking a values file into either repository. Keep database passwords and application environment contents in Jenkins credentials. If the Ansible role needs secret database inputs such as `db_user`, `db_pass`, or `db_name`, Setup Jenkins must resolve those from a Jenkins credential and pass them through a protected temporary vars file (`0600`, removed in `finally`) or an equivalent secret mechanism; do not add them to `ansibleVars` or `REQUEST_JSON`.
+The setup-trigger job should bind the selected environment's credential IDs around the Ansible invocation:
+
+```groovy
+def envFileBindings = []
+if (target.appEnvCredentialId) {
+  envFileBindings << file(credentialsId: target.appEnvCredentialId, variable: 'DEPLOYHUB_APP_ENV_FILE')
+}
+if (target.dockerEnvCredentialId) {
+  envFileBindings << file(credentialsId: target.dockerEnvCredentialId, variable: 'DEPLOYHUB_DOCKER_ENV_FILE')
+}
+withCredentials(envFileBindings) {
+  sh 'ansible-playbook -i remote-hosts project-setup.yml -e @request-vars.json'
+}
+```
+
+PHP / Laravel requires both credential IDs; Java requires the Docker environment credential. Create these as Jenkins **Secret file** credentials, one environment per file.
+
+`ansibleVars` is the non-secret input contract for the current Docker based setup. DeployHub derives the project name, Unix username/group, environment name, and stack-to-role mapping, and collects environment-specific values such as server state, branch, application port, and domain. Setup Jenkins passes this object as Ansible extra vars, not by checking a values file into either repository. The Node.js and Java roles use `WEB_PORT`; PHP uses `PHP_PORT`. Application and Compose environment contents are separate Jenkins Secret file credentials, copied to the target by Ansible before container startup. Do not put secret values in `ansibleVars` or `REQUEST_JSON`.
 
 The setup job can also read `DEPLOYHUB_REQUEST_ID`, `PROJECT_NAME`, `STACK`, `REPOSITORY_URL`, and `DEPLOYHUB_BASE_URL` as top-level parameters. `REQUEST_JSON` is authoritative for all per-environment settings.
 
