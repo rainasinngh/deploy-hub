@@ -31,6 +31,7 @@ export const api = {
   logs: (id, env) => request(`/projects/${id}/environments/${encodeURIComponent(env)}/logs`),
 
   vms: () => request('/vms'),
+  createVm: (vm) => post('/vms', vm),
   deployments: (todayOnly) => request(`/deployments${todayOnly ? '?today=1' : ''}`),
 
   onboard: {

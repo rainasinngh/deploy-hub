@@ -7,14 +7,7 @@ const minsAgo = (m) => new Date(Date.now() - m * 60 * 1000).toISOString();
 const hrsAgo = (h) => new Date(Date.now() - h * 60 * 60 * 1000).toISOString();
 
 export function seedVms() {
-  return [
-    { id: 'vm-qa-01', name: 'qa-runner-01', host: '10.20.1.11', envType: 'QA', agentLabel: 'qa-runner-01', status: 'in-use' },
-    { id: 'vm-qa-02', name: 'qa-runner-02', host: '10.20.1.12', envType: 'QA', agentLabel: 'qa-runner-02', status: 'available' },
-    { id: 'vm-uat-01', name: 'uat-runner-01', host: '10.20.2.11', envType: 'UAT', agentLabel: 'uat-runner-01', status: 'in-use' },
-    { id: 'vm-prod-01', name: 'prod-runner-01', host: '10.20.3.11', envType: 'PROD', agentLabel: 'prod-runner-01', status: 'in-use' },
-    { id: 'vm-prod-02', name: 'prod-runner-02', host: '10.20.3.12', envType: 'PROD', agentLabel: 'prod-runner-02', status: 'available' },
-    { id: 'vm-saas-01', name: 'saas-runner-01', host: '10.20.4.11', envType: 'QA-SAAS', agentLabel: 'saas-runner-01', status: 'available' },
-  ];
+  return [];
 }
 
 // Each environment references a VM and derives its Jenkins job name.
@@ -35,25 +28,25 @@ export function seedProjects() {
     createdAt: hrsAgo(meta.createdHrs),
     lastDeployedBy: meta.by,
     lastDeployedAt: meta.at,
-    environments: envs.map((e) => env(name, e[0], e[1])),
+    environments: envs.map((environment) => env(name, environment, null)),
   });
 
   return [
     p('Checkout Service', 'nodejs', 'PAY', 'checkout-service',
       { createdHrs: 720, by: 'aisha.khan', at: minsAgo(42) },
-      [['QA', 'vm-qa-01'], ['UAT', 'vm-uat-01'], ['PROD', 'vm-prod-01']]),
+      ['QA', 'UAT', 'PROD']),
     p('Billing API', 'java', 'FIN', 'billing-api',
       { createdHrs: 900, by: 'marco.rossi', at: hrsAgo(3) },
-      [['QA', 'vm-qa-01'], ['UAT', 'vm-uat-01'], ['PROD', 'vm-prod-01']]),
+      ['QA', 'UAT', 'PROD']),
     p('Marketing Site', 'wordpress', 'MKT', 'marketing-site',
       { createdHrs: 400, by: 'lena.schmidt', at: hrsAgo(20) },
-      [['QA', 'vm-qa-02'], ['PROD', 'vm-prod-02']]),
+      ['QA', 'PROD']),
     p('Partner Portal', 'php-laravel', 'PART', 'partner-portal',
       { createdHrs: 210, by: 'sam.okafor', at: minsAgo(4) },
-      [['QA', 'vm-qa-01'], ['UAT', 'vm-uat-01'], ['PROD', 'vm-prod-01']]),
+      ['QA', 'UAT', 'PROD']),
     p('Data Pipeline', 'docker', 'DATA', 'data-pipeline',
       { createdHrs: 150, by: 'yuki.tanaka', at: hrsAgo(1) },
-      [['QA', 'vm-qa-02'], ['QA-SAAS', 'vm-saas-01']]),
+      ['QA', 'QA-SAAS']),
   ];
 }
 

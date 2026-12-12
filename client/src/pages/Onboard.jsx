@@ -47,6 +47,9 @@ export default function Onboard() {
   const [selectedEnvs, setSelectedEnvs] = useState({}); // { [envName]: vmId }
   const [environmentOptions, setEnvironmentOptions] = useState({});
   const [vms, setVms] = useState([]);
+  const [addingVmFor, setAddingVmFor] = useState(null);
+  const [vmDraft, setVmDraft] = useState({ name: '', host: '', agentLabel: '' });
+  const [addingVm, setAddingVm] = useState(false);
   const [preview, setPreview] = useState(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [fileTab, setFileTab] = useState('project.yml');
@@ -63,13 +66,13 @@ export default function Onboard() {
   const envArray = () => Object.entries(selectedEnvs).map(([envName, vmId]) => ({
     name: envName,
     vmId,
-    vmSetup: environmentOptions[envName]?.vmSetup || 'existing',
+    vmSetup: environmentOptions[envName]?.vmSetup || '',
     branch: environmentOptions[envName]?.branch || '',
     domain: environmentOptions[envName]?.domain || '',
     appEnvCredentialId: environmentOptions[envName]?.appEnvCredentialId || '',
     dockerEnvCredentialId: environmentOptions[envName]?.dockerEnvCredentialId || '',
-    webPort: environmentOptions[envName]?.webPort || '3000',
-    phpPort: environmentOptions[envName]?.phpPort || '9000',
+    webPort: environmentOptions[envName]?.webPort || '',
+    phpPort: environmentOptions[envName]?.phpPort || '',
   }));
   const vmName = (id) => vms.find((v) => v.id === id)?.name || id;
   const selectedProject = projects.find((p) => p.id === existingProjectId);
@@ -123,30 +126,41 @@ export default function Onboard() {
     }
   }
 
-  function defaultVmFor(envName) {
-    const match = vms.find((v) => v.envType === envName && v.status === 'available') || vms.find((v) => v.envType === envName);
-    return (match || vms[0])?.id || '';
-  }
-
   function toggleEnv(envName) {
     setSelectedEnvs((prev) => {
       const next = { ...prev };
       if (envName in next) delete next[envName];
-      else next[envName] = defaultVmFor(envName);
+      else next[envName] = '';
       return next;
     });
     setEnvironmentOptions((prev) => ({
       ...prev,
       [envName]: prev[envName] || {
-        vmSetup: 'existing',
-        branch: envName === 'QA' || envName === 'QA-SAAS' ? 'develop' : envName === 'UAT' ? 'release' : 'main',
+        vmSetup: '',
+        branch: '',
         domain: '',
         appEnvCredentialId: '',
         dockerEnvCredentialId: '',
-        webPort: '3000',
-        phpPort: '9000',
+        webPort: '',
+        phpPort: '',
       },
     }));
+  }
+
+  async function createTargetVm(envName) {
+    setAddingVm(true);
+    try {
+      const vm = await api.createVm({ ...vmDraft, envType: envName });
+      setVms((prev) => [...prev, vm]);
+      setSelectedEnvs((prev) => ({ ...prev, [envName]: vm.id }));
+      setAddingVmFor(null);
+      setVmDraft({ name: '', host: '', agentLabel: '' });
+      toast.success('Target added', `${vm.name} is now available for ${envName}.`);
+    } catch (e) {
+      toast.error('Could not add target', e.message);
+    } finally {
+      setAddingVm(false);
+    }
   }
 
   function updateEnvironment(envName, patch) {
@@ -182,10 +196,18 @@ export default function Onboard() {
   }
 
   // ---- Gating ----
+  const envsReady = envArray().length > 0 && envArray().every((e) => {
+    if (!e.vmId || !e.vmSetup || !e.branch.trim()) return false;
+    if (['nodejs', 'java'].includes(stack) && (!e.webPort || Number(e.webPort) < 1 || Number(e.webPort) > 65535)) return false;
+    if (stack === 'php-laravel' && (!e.phpPort || Number(e.phpPort) < 1 || Number(e.phpPort) > 65535)) return false;
+    if (stack === 'php-laravel' && (!e.appEnvCredentialId || !e.dockerEnvCredentialId)) return false;
+    if (stack === 'java' && !e.dockerEnvCredentialId) return false;
+    return true;
+  });
   const canLeave = [
     name.trim() && repoState.status === 'valid',
     Boolean(stack) && !detecting,
-    envArray().length > 0 && envArray().every((e) => e.vmId),
+    envsReady,
     Boolean(preview) && !previewLoading,
     true,
   ];
@@ -384,7 +406,7 @@ export default function Onboard() {
               <div>
                 <h2 style={{ marginBottom: 8 }}>Environments</h2>
                 <p className="hint" style={{ marginTop: 0 }}>
-                  {operation === 'add-environment' ? 'Choose environments this project does not have yet and assign a target VM.' : 'Select environments to create and assign a VM to each.'}
+                  {operation === 'add-environment' ? 'Choose environments this project does not have yet and assign a real target VM.' : 'Select environments to create, then choose a configured target or add your own host.'}
                 </p>
                 <div className="stack-gap mt-16">
                   {ALL_ENVS.filter((envName) => operation !== 'add-environment' || !selectedProject?.environments.some((e) => e.name === envName)).map((envName) => {
@@ -402,43 +424,62 @@ export default function Onboard() {
                           <div className="mt-16" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
                             <div className="field">
                               <label className="label">Target VM</label>
-                              <select className="select" value={selectedEnvs[envName] || ''} onChange={(e) => setSelectedEnvs((prev) => ({ ...prev, [envName]: e.target.value }))}>
-                                <option value="" disabled>Select a VM…</option>
+                              <div className="flex gap-8">
+                                <select className="select" value={selectedEnvs[envName] || ''} onChange={(e) => setSelectedEnvs((prev) => ({ ...prev, [envName]: e.target.value }))}>
+                                <option value="">Select a configured target…</option>
                                 {vms.map((v) => <option key={v.id} value={v.id}>{v.name} · {v.host}</option>)}
-                              </select>
+                                </select>
+                                <button className="btn" type="button" onClick={() => { setAddingVmFor(envName); setVmDraft({ name: '', host: '', agentLabel: '' }); }}>Add target</button>
+                              </div>
+                              {addingVmFor === envName && (
+                                <div className="card card-pad mt-8">
+                                  <div className="choice-title">Add a real {envName} target</div>
+                                  <div className="hint">Use the host address reachable by Ansible. Configure SSH access in the Ansible/Jenkins inventory and enter the matching Jenkins agent label.</div>
+                                  <div className="mt-8" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
+                                    <input className="input" aria-label="VM name" placeholder="VM name" value={vmDraft.name} onChange={(e) => setVmDraft((v) => ({ ...v, name: e.target.value }))} />
+                                    <input className="input" aria-label="VM host" placeholder="IP address or hostname" value={vmDraft.host} onChange={(e) => setVmDraft((v) => ({ ...v, host: e.target.value }))} />
+                                    <input className="input" aria-label="Jenkins agent label" placeholder="Jenkins agent label" value={vmDraft.agentLabel} onChange={(e) => setVmDraft((v) => ({ ...v, agentLabel: e.target.value }))} />
+                                  </div>
+                                  <div className="flex gap-8 mt-8">
+                                    <button className="btn btn-primary" type="button" disabled={addingVm || !vmDraft.name.trim() || !vmDraft.host.trim() || !vmDraft.agentLabel.trim()} onClick={() => createTargetVm(envName)}>{addingVm ? 'Adding…' : 'Save target'}</button>
+                                    <button className="btn" type="button" disabled={addingVm} onClick={() => setAddingVmFor(null)}>Cancel</button>
+                                  </div>
+                                </div>
+                              )}
                             </div>
                             <div className="field">
                               <label className="label">Server state</label>
-                              <select className="select" value={environmentOptions[envName]?.vmSetup || 'existing'} onChange={(e) => updateEnvironment(envName, { vmSetup: e.target.value })}>
+                              <select className="select" value={environmentOptions[envName]?.vmSetup || ''} onChange={(e) => updateEnvironment(envName, { vmSetup: e.target.value })}>
+                                <option value="">Choose server state…</option>
                                 <option value="existing">Existing VM (agent already configured)</option>
                                 <option value="new">New VM (provision; agent registration stays manual)</option>
                               </select>
                             </div>
                             <div className="field">
                               <label className="label">Deployment branch</label>
-                              <input className="input" value={environmentOptions[envName]?.branch || ''} onChange={(e) => updateEnvironment(envName, { branch: e.target.value })} placeholder="e.g. develop" />
+                              <input className="input" value={environmentOptions[envName]?.branch || ''} onChange={(e) => updateEnvironment(envName, { branch: e.target.value })} placeholder="Branch name" />
                             </div>
                             {['nodejs', 'java'].includes(stack) && <div className="field">
                               <label className="label">Application port</label>
-                              <input className="input" type="number" min="1" max="65535" value={environmentOptions[envName]?.webPort || '3000'} onChange={(e) => updateEnvironment(envName, { webPort: e.target.value })} />
-                              <div className="hint">Used by the generated Nginx proxy for this stack.</div>
+                              <input className="input" type="number" min="1" max="65535" value={environmentOptions[envName]?.webPort || ''} onChange={(e) => updateEnvironment(envName, { webPort: e.target.value })} placeholder="Port from docker-compose.yml" />
+                              <div className="hint">Enter the host port published by your app's docker-compose.yml.</div>
                             </div>}
                             {stack === 'php-laravel' && <div className="field">
                               <label className="label">PHP-FPM port</label>
-                              <input className="input" type="number" min="1" max="65535" value={environmentOptions[envName]?.phpPort || '9000'} onChange={(e) => updateEnvironment(envName, { phpPort: e.target.value })} />
+                              <input className="input" type="number" min="1" max="65535" value={environmentOptions[envName]?.phpPort || ''} onChange={(e) => updateEnvironment(envName, { phpPort: e.target.value })} placeholder="Port from docker-compose.yml" />
                               <div className="hint">Used by the generated Nginx configuration.</div>
                             </div>}
                             <div className="field">
                               <label className="label">Domain (optional)</label>
-                              <input className="input" value={environmentOptions[envName]?.domain || ''} onChange={(e) => updateEnvironment(envName, { domain: e.target.value })} placeholder="app.example.com" />
+                              <input className="input" value={environmentOptions[envName]?.domain || ''} onChange={(e) => updateEnvironment(envName, { domain: e.target.value })} placeholder="Hostname, if configured" />
                             </div>
                             <div className="field">
                               <label className="label">Application .env Jenkins credential ID</label>
-                              <input className="input" value={environmentOptions[envName]?.appEnvCredentialId || ''} onChange={(e) => updateEnvironment(envName, { appEnvCredentialId: e.target.value })} placeholder="app-qa-env-file" />
+                              <input className="input" value={environmentOptions[envName]?.appEnvCredentialId || ''} onChange={(e) => updateEnvironment(envName, { appEnvCredentialId: e.target.value })} placeholder="Jenkins credential ID" />
                             </div>
                             <div className="field">
                               <label className="label">Docker .docker.env Jenkins credential ID</label>
-                              <input className="input" value={environmentOptions[envName]?.dockerEnvCredentialId || ''} onChange={(e) => updateEnvironment(envName, { dockerEnvCredentialId: e.target.value })} placeholder="app-qa-docker-env-file" />
+                              <input className="input" value={environmentOptions[envName]?.dockerEnvCredentialId || ''} onChange={(e) => updateEnvironment(envName, { dockerEnvCredentialId: e.target.value })} placeholder="Jenkins credential ID" />
                               <div className="hint">Use Jenkins Secret file credentials. Secret contents are never sent to DeployHub.</div>
                             </div>
                           </div>

@@ -71,6 +71,12 @@ export function createMemoryStore() {
       return clone(vms.find((v) => v.id === id) || null);
     },
 
+    async createVm(data) {
+      const vm = { id: `vm-${randomUUID()}`, status: 'available', ...data };
+      vms = [...vms, vm];
+      return clone(vm);
+    },
+
     async setVmStatus(id, status) {
       const v = vms.find((x) => x.id === id);
       if (v) v.status = status;

@@ -1,4 +1,5 @@
 import pg from 'pg';
+import { randomUUID } from 'node:crypto';
 import config from '../config.js';
 
 // PostgreSQL-backed store. Selected automatically when DATABASE_URL is
@@ -126,6 +127,16 @@ export function createPgStore() {
     async getVm(id) {
       const { rows } = await pool.query('SELECT * FROM vms WHERE id = $1', [id]);
       return rows[0] ? mapVm(rows[0]) : null;
+    },
+
+    async createVm(data) {
+      const id = `vm-${randomUUID()}`;
+      const { rows } = await pool.query(
+        `INSERT INTO vms (id, name, host, env_type, agent_label, status)
+         VALUES ($1,$2,$3,$4,$5,'available') RETURNING *`,
+        [id, data.name, data.host, data.envType, data.agentLabel],
+      );
+      return mapVm(rows[0]);
     },
 
     async setVmStatus(id, status) {

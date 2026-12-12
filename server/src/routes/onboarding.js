@@ -4,7 +4,7 @@ import store from '../db/store.js';
 import * as bitbucket from '../services/bitbucket.js';
 import * as jenkins from '../services/jenkins.js';
 import { detectStack, STACK_OPTIONS } from '../services/stackDetect.js';
-import { branchForEnv, generateProjectYml, generateJenkinsfile } from '../services/templates.js';
+import { generateProjectYml, generateJenkinsfile } from '../services/templates.js';
 import { jobName, slugify } from '../utils/jobName.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { badRequest, notFoundError, unavailableError } from '../utils/ApiError.js';
@@ -72,6 +72,7 @@ function validateConfig(body) {
     seenEnvironments.add(e.name);
     if (!VALID_ENVS.includes(e.name)) throw badRequest(`Invalid environment "${e.name}"`);
     if (!e.vmId) throw badRequest(`Select a VM for the ${e.name} environment`);
+    if (!String(e.branch || '').trim()) throw badRequest(`Enter a deployment branch for the ${e.name} environment`);
     const appEnvCredentialId = String(e.appEnvCredentialId || e.secretsCredentialId || '').trim();
     const dockerEnvCredentialId = String(e.dockerEnvCredentialId || '').trim();
     if (stack === 'php-laravel' && (!appEnvCredentialId || !dockerEnvCredentialId)) {
@@ -80,7 +81,7 @@ function validateConfig(body) {
     if (stack === 'java' && !dockerEnvCredentialId) {
       throw badRequest(`Java requires a Jenkins Secret file credential ID for .docker.env in ${e.name}`);
     }
-    if (e.vmSetup && !['new', 'existing'].includes(e.vmSetup)) {
+    if (!['new', 'existing'].includes(e.vmSetup)) {
       throw badRequest(`vmSetup for ${e.name} must be 'new' or 'existing'`);
     }
     if (e.domain && !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i.test(e.domain)) {
@@ -90,6 +91,9 @@ function validateConfig(body) {
       if (value !== undefined && (!/^\d+$/.test(String(value)) || Number(value) < 1 || Number(value) > 65535)) {
         throw badRequest(`Invalid ${field} for ${e.name}; use a port from 1 to 65535`);
       }
+    }
+    if ((stack === 'php-laravel' && !e.phpPort) || (['nodejs', 'java'].includes(stack) && !e.webPort)) {
+      throw badRequest(`Enter the application port configured for the ${e.name} environment`);
     }
     if (e.agentLabel && !/^[a-zA-Z0-9_.-]{1,128}$/.test(e.agentLabel)) {
       throw badRequest(`Invalid Jenkins agent label for ${e.name}`);
@@ -103,14 +107,14 @@ function validateConfig(body) {
     projectId: projectId || null,
     environments: environments.map((e) => ({
       ...e,
-      vmSetup: e.vmSetup || 'existing',
+      vmSetup: e.vmSetup,
       branch: (e.branch || '').trim(),
       domain: (e.domain || '').trim(),
       appEnvCredentialId: (e.appEnvCredentialId || e.secretsCredentialId || '').trim(),
       dockerEnvCredentialId: (e.dockerEnvCredentialId || '').trim(),
       agentLabel: (e.agentLabel || '').trim(),
-      webPort: Number(e.webPort || 3000),
-      phpPort: Number(e.phpPort || 9000),
+      webPort: e.webPort ? Number(e.webPort) : null,
+      phpPort: e.phpPort ? Number(e.phpPort) : null,
     })),
   };
 }
@@ -161,12 +165,12 @@ function ansibleVarsFor(cfg, env) {
     username: projectName,
     groupname: projectName,
     repo: cfg.repoUrl,
-    branch: env.branch || branchForEnv(env.name),
+    branch: env.branch,
     project_name: projectName,
     ENV: env.name.toLowerCase(),
     domain: env.domain || '',
-    ...(cfg.stack === 'nodejs' || cfg.stack === 'java' ? { WEB_PORT: env.webPort || 3000 } : {}),
-    ...(cfg.stack === 'php-laravel' ? { PHP_PORT: env.phpPort || 9000 } : {}),
+    ...(cfg.stack === 'nodejs' || cfg.stack === 'java' ? { WEB_PORT: env.webPort } : {}),
+    ...(cfg.stack === 'php-laravel' ? { PHP_PORT: env.phpPort } : {}),
   };
 }
 
