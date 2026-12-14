@@ -1,0 +1,67 @@
+---  
+#================================================================================#
+#                          Start docker engine setup                             #                         
+#================================================================================#
+
+- name: Docker Engine Setup
+  block:
+    - name: Add Docker GPG key
+      shell: curl -fsSL https://download.docker.com/linux/ubuntu/gpg | gpg --dearmor -o /usr/share/keyrings/docker-archive-keyring.gpg
+      args:
+        executable: /bin/bash
+        creates: /usr/share/keyrings/docker-archive-keyring.gpg
+
+    - name: Add Docker repository
+      shell: echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/docker-archive-keyring.gpg] https://download.docker.com/linux/ubuntu $(lsb_release -cs) stable" | tee /etc/apt/sources.list.d/docker.list > /dev/null
+      args:
+        executable: /bin/bash
+ 
+    - name: Update apt repositories
+      apt:
+        update_cache: yes
+
+    - name: Check Docker package policy
+      command: apt-cache policy docker-ce
+      register: docker_policy
+
+    - name: Install Docker
+      apt:
+        name: docker-ce
+        state: present
+      when: "'Installed: (none)' in docker_policy.stdout"
+
+
+ #===============================================================================#
+ #                          Start docker-compose engine setup                    #                         
+ #===============================================================================#
+    
+    
+    - name: Download and install Docker Compose
+      shell: "curl -SL https://github.com/docker/compose/releases/download/v2.23.3/docker-compose-linux-x86_64 -o /usr/local/bin/docker-compose"
+
+    - name: Set executable permissions
+      command: "chmod +x /usr/local/bin/docker-compose"
+      
+    - name: Check if /usr/bin/docker-compose exists
+      ansible.builtin.stat:
+        path: /usr/bin/docker-compose
+      register: docker_compose_symlink
+
+    - name: Create docker-compose symlink only if it doesn't exist
+      ansible.builtin.file:
+        src: /usr/local/bin/docker-compose
+        dest: /usr/bin/docker-compose
+        state: link
+      when: not docker_compose_symlink.stat.exists
+      become: yes
+    
+    - name: Restart Docker service
+      systemd:
+        name: docker
+        state: restarted
+
+#==============================================================================#
+#                           End Docker-Compose Engine Setup                    #                         
+#==============================================================================#
+ 
+ 

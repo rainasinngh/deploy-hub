@@ -1,0 +1,56 @@
+---
+# tasks file for giden
+
+- name: Java-docker setup
+  block:
+    - name: Check for credential-provided Docker environment
+      ansible.builtin.stat:
+        path: /var/www/html/{{ ENV }}/{{ project_name }}/.docker.env
+      register: docker_env_file
+
+    - name: Require credential-provided Docker environment
+      ansible.builtin.assert:
+        that: docker_env_file.stat.exists
+        fail_msg: "Setup Jenkins must install the environment-specific .docker.env from its credential before starting Java containers."
+
+    - name:  add nginx site
+      ansible.builtin.template:
+        src: java-nginx.conf.j2
+        dest: /etc/nginx/sites-available/{{project_name}}-{{ENV}}.com.conf
+
+    - name: set server root
+      lineinfile: 
+        dest: /etc/nginx/sites-available/{{project_name}}-{{ENV}}.com.conf
+        regexp: 'root /var/www/html/project/public' 
+        line: "root /var/www/html/{{ENV}}/{{project_name}}/public;"  
+
+    - name: port change
+      ansible.builtin.replace: 
+        dest: /etc/nginx/sites-available/{{project_name}}-{{ENV}}.com.conf
+        regexp: "9000" 
+        replace: "{{WEB_PORT}}" 
+      tags:
+        - listen
+
+    - name: create softlink from sites-enabled
+      ansible.builtin.file:
+        src: /etc/nginx/sites-available/{{project_name}}-{{ENV}}.com.conf
+        dest: /etc/nginx/sites-enabled/{{project_name}}-{{ENV}}.com.conf
+        state: link
+
+    - name: docker-up
+      ansible.builtin.command:
+        cmd: docker-compose --env-file .docker.env up -d --build --remove-orphans
+      become: true
+      #become_user: "{{username}}"
+      args:
+        chdir: /var/www/html/{{ENV}}/{{project_name}}
+
+    - name: change project ownership
+      ansible.builtin.file:
+        path: /var/www/html/{{ENV}}/{{project_name}}
+        recurse: yes
+        owner: "{{username}}"
+        group: "{{groupname}}"
+
+

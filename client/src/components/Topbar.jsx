@@ -1,11 +1,11 @@
 export default function Topbar({ title, subtitle, right }) {
   return (
     <header className="topbar">
-      <div>
+      <div className="page-heading">
         <h1>{title}</h1>
         {subtitle && <div className="subtitle">{subtitle}</div>}
       </div>
-      {right && <div className="toolbar">{right}</div>}
+      {right && <div className="topbar-actions"><div className="toolbar">{right}</div></div>}
     </header>
   );
 }

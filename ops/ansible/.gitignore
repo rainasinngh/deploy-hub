@@ -1,0 +1,14 @@
+# Local inventories and generated request data must stay out of Git.
+inventory
+inventory.*
+hosts
+hosts.*
+remote-hosts
+local-host
+*.retry
+var.yml
+var.yml.*
+ansible-vars*.json
+request-vars*.json
+.runtime/
+.vault_pass*

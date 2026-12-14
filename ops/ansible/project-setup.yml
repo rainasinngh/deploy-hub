@@ -1,0 +1,204 @@
+---
+
+# ============================================================
+# Ansible Playbook: Project Setup Automation
+# Description: Automates setup of projects (Node.js, Java, PHP, React, WordPress)
+#              Handles both Docker-based and non-Docker deployments.
+#
+# This playbook runs NON-INTERACTIVELY (no pause prompts). DeployHub collects
+# project/environment values during onboarding and Setup Jenkins passes them
+# as Ansible extra vars (for example: -e @ansible-vars.json).
+#
+#   server_state : "new"      -> full provisioning, every stage runs
+#                   "existing" -> minimal re-deploy, see below
+#   project_type  : nodejs | php | java | react | wordpress
+#   dockerize     : "y" | "n"
+#
+# server_state = new
+#   Runs every stage: server upgrade, nginx install, system deps,
+#   docker engine install (if dockerize=y), database setup,
+#   user/group creation, repo clone, and the full project role
+#   (language/runtime install + app build/deploy + app nginx vhost).
+#
+# server_state = existing
+#   Skips destructive/base VM provisioning (server upgrade and Docker engine
+#   install), but still ensures common packages and Nginx, checks Docker,
+#   creates the project user/group, clones the repo, and configures the app.
+#
+# Run it like:
+#   ansible-playbook -i remote-hosts project-setup.yml -e @ansible-vars.json
+# The vars file is generated per request in the Jenkins workspace and is not
+# committed to this repository.
+# =============================================================
+
+
+- hosts: all
+  become: yes
+  tasks:
+
+    # --------------------------------------------------------
+    # 0. Validate required inputs up front, fail fast
+    # --------------------------------------------------------
+    - name: Validate server_state
+      ansible.builtin.assert:
+        that:
+          - server_state is defined
+          - server_state in ['new', 'existing']
+        fail_msg: >-
+          server_state must be set to 'new' or 'existing'
+          (pass it in the onboarding request's Ansible extra vars)
+        success_msg: "server_state = {{ server_state }}"
+
+    - name: Validate project_type
+      ansible.builtin.assert:
+        that:
+          - project_type is defined
+          - project_type in ['nodejs', 'php', 'java', 'react', 'wordpress']
+        fail_msg: >-
+          project_type must be one of: nodejs, php, java, react, wordpress
+          (pass it in the onboarding request's Ansible extra vars)
+        success_msg: "project_type = {{ project_type }}"
+
+    - name: Validate dockerize
+      ansible.builtin.assert:
+        that:
+          - dockerize is defined
+          - dockerize in ['y', 'n']
+        fail_msg: "dockerize must be 'y' or 'n' (pass it in the onboarding request's Ansible extra vars)"
+
+    - name: Validate onboarding project inputs
+      ansible.builtin.assert:
+        that:
+          - repo is defined
+          - branch is defined
+          - project_name is defined
+          - ENV is defined
+          - username is defined
+          - groupname is defined
+        fail_msg: >-
+          Missing project setup input. Setup Jenkins must pass the complete
+          environment ansibleVars object from DeployHub with -e @<request-vars.json>.
+
+    - name: Validate Node.js and Java application port
+      ansible.builtin.assert:
+        that:
+          - WEB_PORT is defined
+          - WEB_PORT | int >= 1
+          - WEB_PORT | int <= 65535
+        fail_msg: "DeployHub must pass WEB_PORT between 1 and 65535 for Node.js and Java stacks."
+      when: project_type in ['nodejs', 'java']
+
+    - name: Validate PHP-FPM port
+      ansible.builtin.assert:
+        that:
+          - PHP_PORT is defined
+          - PHP_PORT | int >= 1
+          - PHP_PORT | int <= 65535
+        fail_msg: "DeployHub must pass PHP_PORT between 1 and 65535 for PHP stacks."
+      when: project_type == 'php'
+
+    - name: Validate PHP host runtime settings
+      ansible.builtin.assert:
+        that:
+          - php_version is defined
+          - db_name is defined
+          - db_user is defined
+          - db_pass is defined
+        fail_msg: >-
+          Non-containerized PHP requires php_version and database credentials
+          from Jenkins credentials as protected Ansible extra vars.
+      when: project_type == 'php' and dockerize == 'n'
+
+    - name: Validate WordPress host database settings
+      ansible.builtin.assert:
+        that:
+          - db_name is defined
+          - db_user is defined
+          - db_pass is defined
+        fail_msg: "Non-containerized WordPress requires database credentials from a Jenkins credential as protected Ansible extra vars."
+      when: project_type == 'wordpress' and dockerize == 'n'
+
+    - name: Validate Java host runtime settings
+      ansible.builtin.assert:
+        that:
+          - java_version is defined
+          - buildProfile is defined
+          - project_subdir is defined
+        fail_msg: "Non-containerized Java requires java_version, buildProfile, and project_subdir from onboarding extra vars."
+      when: project_type == 'java' and dockerize == 'n'
+
+    # Common project prerequisites run for both VM states.
+    # ==========================================================
+
+    - name: Run server upgrade role
+      include_role:
+        name: server-upgrade
+      when: server_state == 'new'
+
+    - name: Ensure Nginx is installed and running
+      include_role:
+        name: nginx-setup
+
+    - name: Install common system dependencies
+      include_role:
+        name: system-deps
+
+    - name: Run Docker engine setup
+      include_role:
+        name: docker-setup
+      when: server_state == 'new' and dockerize == "y"
+
+    - name: Setup host database for non-containerized deployments
+      include_role:
+        name: database-setup
+      when: server_state == 'new' and dockerize == 'n' and project_type in ['php', 'wordpress']
+
+    # ==========================================================
+    # STAGES THAT RUN FOR BOTH NEW AND EXISTING VMs
+    # ==========================================================
+
+    - name: Check Docker daemon on an existing VM
+      ansible.builtin.command: docker info
+      changed_when: false
+      when: server_state == 'existing' and dockerize == 'y'
+
+    - name: Check Docker Compose on an existing VM
+      ansible.builtin.command: docker-compose version
+      changed_when: false
+      when: server_state == 'existing' and dockerize == 'y'
+
+    - name: Run user creation role
+      include_role:
+        name: user-creation
+
+    - name: Run project clone role
+      include_role:
+        name: project-clone
+
+    - name: Install application .env from the Jenkins Secret file credential
+      ansible.builtin.copy:
+        src: "{{ lookup('env', 'DEPLOYHUB_APP_ENV_FILE') }}"
+        dest: "/var/www/html/{{ ENV }}/{{ project_name }}/.env"
+        owner: "{{ username }}"
+        group: "{{ groupname }}"
+        mode: '0600'
+      no_log: true
+      when: lookup('env', 'DEPLOYHUB_APP_ENV_FILE') | length > 0
+
+    - name: Install Docker .docker.env from the Jenkins Secret file credential
+      ansible.builtin.copy:
+        src: "{{ lookup('env', 'DEPLOYHUB_DOCKER_ENV_FILE') }}"
+        dest: "/var/www/html/{{ ENV }}/{{ project_name }}/.docker.env"
+        owner: "{{ username }}"
+        group: "{{ groupname }}"
+        mode: '0600'
+      no_log: true
+      when: lookup('env', 'DEPLOYHUB_DOCKER_ENV_FILE') | length > 0
+
+    # The existing/new choice controls base VM provisioning above.
+    # Both paths run the complete app setup for this project/environment.
+    - name: Run project role
+      include_role:
+        name: "{{ project_type }}"
+      vars:
+        dockerize: "{{ dockerize }}"

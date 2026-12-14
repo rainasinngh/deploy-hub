@@ -1,0 +1,7 @@
+# create databases
+#CREATE DATABASE IF NOT EXISTS `exceedo`;
+
+#create stage user and grant rights
+CREATE USER 'papp'@'%' IDENTIFIED BY 'papp';
+GRANT ALL ON *.* TO 'papp'@'%';
+FLUSH PRIVILEGES;

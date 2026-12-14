@@ -1,0 +1,20 @@
+---
+- name: Verify the provisioned application through its local Nginx virtual host
+  hosts: all
+  become: false
+  gather_facts: false
+  tasks:
+    - name: Request the configured application virtual host
+      ansible.builtin.uri:
+        url: http://127.0.0.1/
+        method: GET
+        headers:
+          Host: "{{ domain | default(project_name ~ '-' ~ ENV ~ '.com', true) }}"
+        status_code: 200
+        follow_redirects: safe
+        timeout: 30
+      register: deployhub_http_check
+
+    - name: Report the verified response
+      ansible.builtin.debug:
+        msg: "Application returned HTTP {{ deployhub_http_check.status }} for {{ domain | default(project_name ~ '-' ~ ENV ~ '.com', true) }}"

@@ -1,0 +1,47 @@
+---
+
+# -------------------------
+# Node.js & dependencies setup
+# -------------------------
+
+- name: Run Node.js setup script
+  shell: curl -fsSL https://deb.nodesource.com/setup_{{ node_version }}.x | sudo -E bash -
+  args:
+    creates: /etc/apt/sources.list.d/nodesource.list
+
+- name: Install Node.js
+  apt:
+    name: nodejs
+    state: present
+
+- name: Install app dependencies
+  npm:
+    path: /var/www/html/{{ ENV }}/{{ project_name }}
+
+- name: Install PM2 globally
+  npm:
+    name: pm2
+    global: yes
+
+- name: Enable PM2 startup on boot
+  become: yes
+  become_user: "{{ username }}"
+  command: pm2 startup systemd -u {{ username }} --hp /home/{{ username }}
+
+- name: Add nginx site using template
+  ansible.builtin.template:
+    src: nodejs-nginx.conf.j2
+    dest: /etc/nginx/sites-available/{{ project_name }}-{{ ENV }}.com.conf
+
+
+- name: create softlink from sites-enabled
+  ansible.builtin.file:
+    src: /etc/nginx/sites-available/{{project_name}}-{{ENV}}.com.conf
+    dest: /etc/nginx/sites-enabled/{{project_name}}-{{ENV}}.com.conf
+    state: link
+
+
+- name: Reload Nginx to apply config
+  service:
+    name: nginx
+    state: reloaded

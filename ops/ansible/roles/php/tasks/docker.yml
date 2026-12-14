@@ -1,0 +1,87 @@
+ 
+#==============================================================================#
+#                          php-setup  (docker)                                 #                         
+#==============================================================================#
+
+- name: PHP Docker setup
+  block:
+    - name: Check for credential-provided application environment
+      ansible.builtin.stat:
+        path: /var/www/html/{{ ENV }}/{{ project_name }}/.env
+      register: app_env_file
+
+    - name: Require credential-provided application environment
+      ansible.builtin.assert:
+        that: app_env_file.stat.exists
+        fail_msg: "Setup Jenkins must install the environment-specific .env from its credential before Ansible starts containers."
+
+    - name: Check for credential-provided Docker environment
+      ansible.builtin.stat:
+        path: /var/www/html/{{ ENV }}/{{ project_name }}/.docker.env
+      register: docker_env_file
+
+    - name: Require credential-provided Docker environment
+      ansible.builtin.assert:
+        that: docker_env_file.stat.exists
+        fail_msg: "Setup Jenkins must install the environment-specific .docker.env from its credential before Ansible starts containers."
+
+
+    - name: Start Docker containers
+      ansible.builtin.command:
+        cmd: docker-compose --env-file=.docker.env up -d --build --remove-orphans
+      become: true
+      args:
+        chdir: /var/www/html/{{ENV}}/{{project_name}}
+
+    - name: Extract PHP container name from .docker.env
+      shell: "grep PHP_CONTAINER_NAME /var/www/html/{{ ENV }}/{{ project_name }}/.docker.env | cut -d '=' -f2"
+      register: php_container_name
+
+    - name: Run composer install
+      command: docker exec {{ php_container_name.stdout }} composer install
+      args:
+        chdir: /var/www/html/{{ ENV }}/{{ project_name }}
+
+    - name: Clear cache
+      command: docker exec {{ php_container_name.stdout }} php artisan config:cache
+      args:
+        chdir: /var/www/html/{{ ENV }}/{{ project_name }}
+    
+    - name: Change storage ownership for PHP Docker
+      ansible.builtin.file:
+        path: /var/www/html/{{ ENV }}/{{ project_name }}
+        recurse: yes
+        owner: "{{username}}"
+        group: "www-data" 
+        mode: 0775
+      loop:
+        - /var/www/html/{{ENV}}/{{project_name}}/storage
+        - /var/www/html/{{ENV}}/{{project_name}}/bootstrap
+
+    
+    - name: Add nginx site for Docker
+      ansible.builtin.template:
+        src: php-nginx.conf.j2
+        dest: /etc/nginx/sites-available/{{project_name}}-{{ENV}}.com.conf
+        mode: '0644'
+
+    - name: Create symlink to enable Docker site
+      ansible.builtin.file:
+        src: /etc/nginx/sites-available/{{project_name}}-{{ENV}}.com.conf
+        dest: /etc/nginx/sites-enabled/{{project_name}}-{{ENV}}.com.conf
+        state: link
+
+
+    - name: Change PHP port in nginx config
+      ansible.builtin.replace: 
+        dest: /etc/nginx/sites-available/{{project_name}}-{{ENV}}.com.conf
+        regexp: "9000" 
+        replace: "{{PHP_PORT}}"
+
+
+    - name: Restart nginx service
+      service: 
+        name: nginx
+        state: reloaded
+        enabled: yes
+

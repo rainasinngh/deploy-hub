@@ -1,0 +1,31 @@
+---
+
+- name: Copy the Jenkins-checked-out project source to the target
+  ansible.builtin.copy:
+    src: "{{ deployment_source_path }}/"
+    dest: "/var/www/html/{{ ENV }}/{{ project_name }}/"
+    owner: "{{ username }}"
+    group: "{{ groupname }}"
+    directory_mode: '0755'
+  become: yes
+  when: deployment_source_path is defined
+
+- name: Clone or update project repo when no controller checkout was provided
+  ansible.builtin.git:
+    repo: "{{ repo }}"
+    dest: "/var/www/html/{{ ENV }}/{{ project_name }}"
+    version: "{{ branch | default('master') }}"
+    force: yes
+    single_branch: yes
+    update: yes
+  become: yes
+  when: deployment_source_path is not defined
+
+
+- name: Fix ownership after git clone/update
+  ansible.builtin.file:
+    path: /var/www/html/{{ ENV }}/{{ project_name }}
+    recurse: yes
+    owner: "{{ username }}"
+    group: "{{ groupname }}"
+  become: yes

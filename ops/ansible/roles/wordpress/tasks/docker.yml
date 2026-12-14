@@ -1,0 +1,30 @@
+#==============================================================================#
+#                          WordPress-setup (docker)                            #                         
+#==============================================================================#
+
+- name: WordPress Docker setup
+  block:
+    - name: Build docker containers
+      ansible.builtin.command:
+        cmd: docker-compose up -d --build
+      become: true
+      args:
+        chdir: /var/www/html/{{ ENV }}/{{ project_name }}
+
+    - name: Add nginx site for WordPress
+      ansible.builtin.template:
+        src: wordpress-nginx.conf.j2
+        dest: /etc/nginx/sites-available/{{ project_name }}-{{ ENV }}.com.conf
+        mode: '0644'
+
+    - name: Enable nginx site
+      ansible.builtin.file:
+        src: /etc/nginx/sites-available/{{ project_name }}-{{ ENV }}.com.conf
+        dest: /etc/nginx/sites-enabled/{{ project_name }}-{{ ENV }}.com.conf
+        state: link
+
+    - name: Restart nginx for WordPress Docker
+      ansible.builtin.service: 
+        name: nginx
+        state: restarted
+        enabled: yes

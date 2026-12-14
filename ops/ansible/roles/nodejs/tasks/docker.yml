@@ -1,0 +1,32 @@
+---
+#==============================================================================#
+#                          Nodejs-setup (docker)                               #                         
+#==============================================================================#
+
+- name: Node.js Docker setup
+  block:
+
+    - name: Start Docker containers
+      ansible.builtin.command:
+        cmd: docker-compose up -d --build --remove-orphans
+      become: true
+      args:
+        chdir: /var/www/html/{{ENV}}/{{project_name}}
+
+    - name: Add nginx site for Docker
+      ansible.builtin.template:
+        src: nodejs-nginx.conf.j2
+        dest: /etc/nginx/sites-available/{{project_name}}.com.conf
+        mode: '0644'
+
+    - name: Create symlink to enable Docker site
+      ansible.builtin.file:
+        src: /etc/nginx/sites-available/{{project_name}}.com.conf
+        dest: /etc/nginx/sites-enabled/{{project_name}}.com.conf
+        state: link
+
+    - name: Restart nginx for Node.js Docker
+      service: 
+        name: nginx
+        state: restarted
+        enabled: yes

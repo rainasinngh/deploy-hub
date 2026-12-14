@@ -1,0 +1,21 @@
+server {
+    listen 80;
+    server_name {{ domain | default(project_name ~ '-' ~ ENV ~ '.com', true) }};
+    root /var/www/html/{{ ENV }}/{{ project_name }}/dist/{{ project_name }};
+
+    access_log /var/log/nginx/{{ project_name }}_access.log;
+    error_log /var/log/nginx/{{ project_name }}_error.log;
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    location = /favicon.ico { access_log off; log_not_found off; }
+    location = /robots.txt  { access_log off; log_not_found off; }
+
+    location ~ /\. {
+        deny all;
+
+    }
+    
+    } 

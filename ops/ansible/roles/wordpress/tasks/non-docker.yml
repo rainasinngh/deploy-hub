@@ -1,0 +1,62 @@
+#==============================================================================#
+#                          WordPress-setup (non-docker)                        #
+#==============================================================================#
+- name: WordPress setup
+  block:
+    - name: Install dependencies for WordPress
+      apt:
+        name:
+          - php
+          - php-mysql
+          - php-fpm
+          - mysql-client
+          - unzip
+          - curl
+        state: present
+        update_cache: yes
+
+    - name: Download latest WordPress
+      get_url:
+        url: https://wordpress.org/latest.zip
+        dest: /tmp/wordpress.zip
+
+    - name: Extract WordPress
+      unarchive:
+        src: /tmp/wordpress.zip
+        dest: /var/www/html/{{ ENV }}/
+        remote_src: yes
+        extra_opts: [--strip-components=1]
+      args:
+        creates: /var/www/html/{{ ENV }}/{{ project_name }}
+
+    - name: Set ownership for WordPress files
+      file:
+        path: /var/www/html/{{ ENV }}/{{ project_name }}
+        owner: "{{ username }}"
+        group: "{{ groupname }}"
+        recurse: yes
+
+    - name: Create wp-config.php from template
+      ansible.builtin.template:
+        src: wp-config.php.j2
+        dest: /var/www/html/{{ ENV }}/{{ project_name }}/wp-config.php
+        mode: '0644'
+
+    - name: Configure nginx site for WordPress
+      ansible.builtin.template:
+        src: wp-nginx.conf.j2
+        dest: /etc/nginx/sites-available/{{ project_name }}.com.conf
+        mode: '0644'
+      notify: Restart nginx
+
+    - name: Enable nginx site (symlink)
+      file: 
+        src: /etc/nginx/sites-available/{{ project_name }}.com.conf
+        dest: /etc/nginx/sites-enabled/{{ project_name }}.com.conf
+        state: link
+
+    - name: Restart nginx
+      service: 
+        name: nginx
+        state: restarted
+        enabled: yes

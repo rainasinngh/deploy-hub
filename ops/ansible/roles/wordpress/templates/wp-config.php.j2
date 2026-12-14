@@ -1,0 +1,11 @@
+<?php
+define( 'DB_NAME', '{{ db_name }}' );
+define( 'DB_USER', '{{ db_user }}' );
+define( 'DB_PASSWORD', '{{ db_pass }}' );
+define( 'DB_HOST', 'localhost' );
+
+define( 'WP_DEBUG', false );
+
+$table_prefix = 'wp_';
+define( 'ABSPATH', __DIR__ . '/' );
+require_once ABSPATH . 'wp-settings.php';

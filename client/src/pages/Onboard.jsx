@@ -7,7 +7,7 @@ import Topbar from '../components/Topbar.jsx';
 import Spinner from '../components/Spinner.jsx';
 import WizardSteps from '../components/WizardSteps.jsx';
 import Tracker from '../components/Tracker.jsx';
-import { IconCheck, IconChevronRight, IconArrowLeft } from '../lib/icons.jsx';
+import { IconCheck, IconChevronRight, IconArrowLeft, IconRocket } from '../lib/icons.jsx';
 import { stackLabel } from '../lib/format.js';
 
 const STEP_LABELS = ['Repository', 'Stack', 'Environments', 'Preview', 'Confirm'];
@@ -245,10 +245,11 @@ export default function Onboard() {
   if (phase === 'provisioning') {
     return (
       <>
-        <Topbar title="Onboarding" subtitle={`Setting up ${name}`} />
-        <div className="content">
-          <div className="content-narrow">
-            <div className="card card-pad">
+        <Topbar title="Setup in progress" subtitle={`DeployHub is preparing ${name} through the setup pipeline`} />
+        <div className="content onboarding-content">
+          <div className="provision-workspace">
+            <section className="provision-main card card-pad">
+              <div className="work-kicker"><span className="live-indicator" /> LIVE SETUP TRACKER</div>
               <h2 style={{ marginBottom: 4 }}>Provisioning {name}</h2>
               <p className="muted text-sm" style={{ marginTop: 0 }}>
                 Hang tight — this runs the setup pipeline, commits your files and registers the project.
@@ -282,7 +283,14 @@ export default function Onboard() {
                   </button>
                 </div>
               )}
-            </div>
+            </section>
+            <aside className="onboard-rail card card-pad">
+              <span className="section-kicker">SETUP REQUEST</span><h3>{name || 'New application'}</h3>
+              <p className="rail-repo">{repoUrl || 'Repository details'}</p>
+              <div className="rail-detail"><span>Stack</span><strong>{stackLabel(stack)}</strong></div>
+              <div className="rail-detail"><span>Targets</span><strong>{envArray().length || '—'} environment{envArray().length === 1 ? '' : 's'}</strong></div>
+              <div className="rail-flow"><span className="section-kicker">WHAT HAPPENS NEXT</span>{['Provision VM', 'Prepare application', 'Create Jenkins jobs', 'Deploy and verify'].map((label, i) => <div className="rail-flow-step" key={label}><span>{String(i + 1).padStart(2, '0')}</span>{label}</div>)}</div>
+            </aside>
           </div>
         </div>
       </>
@@ -291,9 +299,11 @@ export default function Onboard() {
 
   return (
     <>
-      <Topbar title="Onboard app" subtitle="Wire a Bitbucket repo into a Jenkins deployment pipeline" />
-      <div className="content">
-        <div className="content-narrow">
+      <Topbar title="Set up an application" subtitle="Connect a repository and prepare its deployment environments" />
+      <div className="content onboarding-content">
+        <div className="onboarding-layout">
+          <section className="onboarding-main">
+          <div className="onboard-heading"><div><span className="section-kicker">APPLICATION SETUP</span><h2>From repository to ready-to-deploy</h2><p>Review each stage before DeployHub sends the setup request to Jenkins.</p></div><span className="onboard-time">5 steps <i>·</i> Preview before launch</span></div>
           <WizardSteps steps={STEP_LABELS} current={step} />
 
           <div className="card card-pad">
@@ -560,6 +570,18 @@ export default function Onboard() {
               )}
             </div>
           </div>
+          </section>
+          <aside className="onboard-rail card card-pad">
+            <span className="section-kicker">CONFIGURATION SNAPSHOT</span>
+            <h3>{name || 'Your application'}</h3>
+            <p className="rail-repo">{repoUrl || 'Repository URL will appear here'}</p>
+            <div className="rail-detail"><span>Setup</span><strong>{operation === 'new-project' ? 'New project' : 'Add environment'}</strong></div>
+            <div className="rail-detail"><span>Stack</span><strong>{stack ? stackLabel(stack) : 'Detected in step 2'}</strong></div>
+            <div className="rail-detail"><span>Environments</span><strong>{envArray().length ? envArray().map((e) => e.name).join(', ') : 'Choose in step 3'}</strong></div>
+            <div className="rail-targets">{envArray().length ? envArray().map((env) => <div className="rail-target" key={env.name}><span className="env-dot" /><span><strong>{env.name}</strong><small>{vmName(env.vmId)}{env.branch ? ` · ${env.branch}` : ''}</small></span></div>) : <div className="rail-empty">Your selected targets and branches will appear here as you configure them.</div>}</div>
+            <div className="rail-flow"><span className="section-kicker">SETUP JOURNEY</span>{STEP_LABELS.map((label, i) => <div className={`rail-flow-step ${i < step ? 'complete' : i === step ? 'current' : ''}`} key={label}><span>{i < step ? <IconCheck size={13} /> : String(i + 1).padStart(2, '0')}</span>{label}</div>)}</div>
+            <div className="rail-note"><IconRocket size={15} /><span>Preview the generated files before confirmation. Secret values stay in Jenkins credentials.</span></div>
+          </aside>
         </div>
       </div>
     </>

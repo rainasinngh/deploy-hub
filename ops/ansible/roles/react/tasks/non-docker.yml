@@ -1,0 +1,44 @@
+#==============================================================================#
+#                          React-setup (non-docker)                            #                         
+#==============================================================================#
+- name: React setup
+  block:
+    - name: Add Node.js {{ node_version }} repo
+      shell: curl -fsSL https://deb.nodesource.com/setup_{{ node_version }}.x | bash -
+      args:
+        executable: /bin/bash
+
+    - name: Install Node.js and npm
+      apt:
+        name: nodejs
+        state: present
+
+    - name: Install npm dependencies and build React app
+      command: "{{ item }}"
+      become: true
+      become_user: "{{ username }}"
+      args:
+        chdir: /var/www/html/{{ ENV }}/{{ project_name }}
+      loop:
+        - npm install
+        - npm run build
+
+    - name: Configure nginx site for React
+      ansible.builtin.template:
+        src: react-nginx.conf.j2
+        dest: /etc/nginx/sites-available/{{ project_name }}.com.conf
+        mode: '0644'
+      notify: Restart nginx
+
+    - name: Enable nginx site
+      file: 
+        src: /etc/nginx/sites-available/{{ project_name }}.com.conf
+        dest: /etc/nginx/sites-enabled/{{ project_name }}.com.conf
+        state: link
+
+  
+    - name: Restart nginx
+      service: 
+        name: nginx
+        state: restarted
+        enabled: yes

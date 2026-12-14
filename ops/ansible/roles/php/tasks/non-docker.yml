@@ -1,0 +1,139 @@
+
+ 
+#==============================================================================#
+#                          php-setup                                           #                         
+#==============================================================================#
+
+- name: php setup
+  block:
+    - name: Add PHP repository
+      apt_repository:
+        repo: "ppa:ondrej/php"
+
+    - name: Update apt cache
+      apt:
+        update_cache: yes
+
+    - name: Install php modules
+      apt:
+        pkg:
+          - "php{{php_version}}"
+          - "php{{php_version}}-mysql"
+          - "php{{php_version}}-curl"
+          - "php{{php_version}}-cgi"
+          - "php{{php_version}}-xsl"
+          - "php{{php_version}}-gd"
+          - "php{{php_version}}-mbstring"
+          - "php{{php_version}}-zip"
+          - "php{{php_version}}-xml"
+          - "php{{php_version}}-soap"
+          - "php{{php_version}}-intl"
+          - "php{{php_version}}-fpm"
+          - "php{{php_version}}-cli"
+          - "php{{php_version}}-common"
+          - "php{{php_version}}-bcmath"
+          - redis
+        state: present
+        update_cache: yes
+
+    # Use  checksum value
+    - name: Fetch Composer checksum
+      uri:
+        url: https://getcomposer.org/download/latest-stable/composer.phar.sha256sum
+        return_content: yes
+      register: composer_checksum
+
+    - name: Install Composer
+      get_url:
+        url: https://getcomposer.org/download/latest-stable/composer.phar
+        checksum: "sha256:{{ composer_checksum.content.split()[0] }}"
+        dest: /usr/local/bin/composer.phar
+        mode: 0755
+
+    - name: Symlink composer.phar
+      file:
+        src: /usr/local/bin/composer.phar
+        dest: /usr/local/bin/composer
+        state: link
+
+    - name: Check if composer.json exists
+      ansible.builtin.stat:
+        path: /var/www/html/{{ ENV }}/{{ project_name }}/composer.json
+      register: composer_file
+
+    - name: Install dependencies with Composer
+      ansible.builtin.command:
+        cmd: php{{ php_version }} /usr/local/bin/composer install --no-interaction --prefer-dist
+      args:
+        chdir: /var/www/html/{{ ENV }}/{{ project_name }}
+      become: yes
+      become_user: "{{ username }}"
+      when: composer_file.stat.exists
+
+
+    - name: Copy .env.example to .env
+      command: cp /var/www/html/{{ENV}}/{{project_name}}/.env.example /var/www/html/{{ENV}}/{{project_name}}/.env
+
+
+    - name: Update .env database settings 
+      lineinfile:
+        path: "/var/www/html/{{ ENV }}/{{ project_name }}/.env"
+        regexp: "^{{ item.key }}="
+        line: "{{ item.key }}={{ item.value }}"
+      loop:
+        - { key: 'DB_CONNECTION', value: 'mysql' }
+        - { key: 'DB_HOST', value: '127.0.0.1' }
+        - { key: 'DB_PORT', value: '3306' }
+        - { key: 'DB_DATABASE', value: '{{ db_name }}' }
+        - { key: 'DB_USERNAME', value: '{{ db_user }}' }
+        - { key: 'DB_PASSWORD', value: '{{ db_pass }}' }
+      become: yes  
+
+    - name: Configure PHP-FPM socket
+      lineinfile:
+        path: /etc/php/{{php_version}}/fpm/pool.d/www.conf
+        regexp: '^listen =.*$'
+        line: 'listen = 127.0.0.1:9000'
+
+    - name: Create nginx site configuration
+      template:
+        src: php-nginx.conf.j2
+        dest: /etc/nginx/sites-available/{{project_name}}.com.conf
+
+    - name: Create symlink to enable site
+      file: 
+        src: /etc/nginx/sites-available/{{project_name}}.com.conf
+        dest: /etc/nginx/sites-enabled/{{project_name}}.com.conf
+        state: link
+
+    - name: Set Nginx user to www-data
+      lineinfile:
+        path: /etc/nginx/nginx.conf
+        regexp: '^user\s+'
+        line: 'user www-data;'
+
+    - name: Change storage and bootstrap permissions
+      file:
+        path: "{{ item }}"
+        recurse: yes
+        owner: "www-data"
+        group: "www-data"
+        mode: 0755
+      loop:
+        - /var/www/html/{{ENV}}/{{project_name}}/bootstrap
+        - /var/www/html/{{ENV}}/{{project_name}}/storage
+
+
+    - name: Start and enable PHP-FPM
+      service: 
+        name: "php{{php_version}}-fpm"
+        state: restarted
+        enabled: yes
+
+    - name: Restart nginx
+      service: 
+        name: nginx
+        state: restarted
+        enabled: yes
+
+ 

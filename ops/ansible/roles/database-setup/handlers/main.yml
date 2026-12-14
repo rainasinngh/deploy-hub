@@ -1,0 +1,5 @@
+# roles/database-setup/handlers/main.yml
+
+- name: reload apt
+  ansible.builtin.apt:
+    update_cache: yes

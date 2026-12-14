@@ -4,6 +4,8 @@ import Topbar from '../components/Topbar.jsx';
 import Spinner from '../components/Spinner.jsx';
 import EmptyState from '../components/EmptyState.jsx';
 import { IconServer, IconGitBranch, IconBox, IconRefresh, IconAlert, IconCheck } from '../lib/icons.jsx';
+import { IconMoon, IconSun } from '../lib/icons.jsx';
+import { useTheme } from '../context/ThemeContext.jsx';
 
 const META = {
   setupJenkins: {
@@ -45,6 +47,7 @@ function DetailRow({ label, value, mono }) {
 }
 
 export default function Settings() {
+  const theme = useTheme();
   const configQ = usePolling(() => api.config(), 0);
   const cfg = configQ.data;
   const integrations = cfg?.integrations;
@@ -67,6 +70,15 @@ export default function Settings() {
       />
       <div className="content">
         <div className="content-narrow">
+          <section className="theme-panel card">
+            <div className="theme-panel-copy"><span className="section-kicker">APPEARANCE</span><h2>Make it yours</h2><p>Theme and accent choices are saved in this browser.</p></div>
+            <div className="theme-controls">
+              <div className="theme-mode-switch"><button type="button" className={theme.mode === 'dark' ? 'active' : ''} onClick={() => theme.setMode('dark')} aria-pressed={theme.mode === 'dark'}><IconMoon size={15} /> Dark</button><button type="button" className={theme.mode === 'light' ? 'active' : ''} onClick={() => theme.setMode('light')} aria-pressed={theme.mode === 'light'}><IconSun size={15} /> Light</button></div>
+              <div className="accent-swatches" aria-label="Accent color">
+                {Object.entries(theme.accents).map(([key, accent]) => <button type="button" key={key} className={`accent-swatch ${theme.accent === key ? 'active' : ''}`} onClick={() => theme.setAccent(key)} style={{ '--swatch': accent.color }} title={accent.name} aria-label={`Use ${accent.name} accent`} aria-pressed={theme.accent === key} />)}
+              </div>
+            </div>
+          </section>
           {configQ.loading && !cfg ? (
             <EmptyState title="Checking integrations…" icon={() => <Spinner />} />
           ) : configQ.error ? (

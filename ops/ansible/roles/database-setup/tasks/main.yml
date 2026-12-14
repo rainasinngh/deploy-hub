@@ -1,0 +1,45 @@
+- name: Setup database
+  block:
+    - name: Add MySQL APT repository GPG key
+      ansible.builtin.shell: |
+        curl -fsSL https://repo.mysql.com/RPM-GPG-KEY-mysql-2022 | gpg --dearmor -o /usr/share/keyrings/mysql.gpg
+      args:
+        creates: /usr/share/keyrings/mysql.gpg
+
+    - name: Add MySQL APT repository
+      ansible.builtin.apt_repository:
+        repo: "deb [arch=amd64 signed-by=/usr/share/keyrings/mysql.gpg] https://repo.mysql.com/apt/ubuntu jammy mysql-{{ mysql_version | default('8.0') }}"
+        state: present
+        filename: mysql
+
+    - name: Update apt cache
+      ansible.builtin.apt:
+        update_cache: yes
+
+    - name: Install MySQL server and client
+      ansible.builtin.apt:
+        name:
+          - "mysql-server-{{ mysql_version | default('8.0') }}"
+          - "mysql-client-{{ mysql_version | default('8.0') }}"
+          - python3-mysqldb
+          - libmysqlclient-dev
+        state: present
+
+    - name: Ensure MySQL service is running and enabled
+      ansible.builtin.service:
+        name: mysql
+        state: started
+        enabled: yes
+
+    - name: Create MySQL user
+      community.mysql.mysql_user:
+        name: "{{ db_user }}"
+        password: "{{ db_pass }}"
+        priv: "*.*:ALL"
+        host: "%"
+        state: present
+
+    - name: Create MySQL database
+      community.mysql.mysql_db:
+        name: "{{ db_name }}"
+        state: present

@@ -292,6 +292,7 @@ async function processOnboarding(id, cfg) {
       REPOSITORY_URL: cfg.repoUrl,
       BITBUCKET_CREDENTIAL_ID: config.bitbucket.jenkinsCredentialId,
       DEPLOYHUB_BASE_URL: config.jenkins.deployHubUrl,
+      DELIVERY_JENKINS_URL: config.jenkins.delivery.url,
       REQUEST_JSON: JSON.stringify(requestPayload),
     }, { by: 'you' });
     await store.updateOnboarding(id, { setupQueueUrl: triggered.queueUrl || null });
@@ -309,6 +310,12 @@ router.post(
   '/onboard/confirm',
   asyncHandler(async (req, res) => {
     const cfg = await resolveConfig(req.body);
+    if (!jenkins.isSetupMock && !config.jenkins.delivery.url) {
+      throw unavailableError('Live setup requires DELIVERY_JENKINS_URL (or JENKINS_URL) so Setup Jenkins can configure and trigger application jobs.');
+    }
+    if (!jenkins.isSetupMock && !config.bitbucket.jenkinsCredentialId) {
+      throw unavailableError('Live setup requires BITBUCKET_JENKINS_CREDENTIAL_ID so Jenkins can publish the generated pipeline files.');
+    }
     if (!jenkins.isSetupMock && (!config.jenkins.deployHubUrl || !config.jenkins.callbackToken)) {
       throw unavailableError('Live setup requires DEPLOYHUB_PUBLIC_URL and DEPLOYHUB_CALLBACK_TOKEN so Jenkins can report progress.');
     }

@@ -8,7 +8,7 @@ This document defines the contract between DeployHub and the existing automation
 | --- | --- | --- |
 | DeployHub UI/API | `deploy-hub` | Collect requests, persist progress, trigger Jenkins, show status and logs. |
 | Setup Jenkins | Jenkins controller configuration | Run the `setup-trigger` pipeline for project/environment setup. |
-| Ops automation | `devops-ansible` (or its successor ops repo) | Ansible roles/playbooks and Jenkins Job DSL used by setup-trigger. |
+| Ops automation | `deploy-hub/ops` | Ansible roles/playbooks, Setup Jenkins pipeline, Delivery seed pipeline, and Job DSL. |
 | Ansible execution agent | Jenkins agent image/configuration | Runs Ansible with SSH access to target VMs. It is an execution environment, not a public API service. |
 | Delivery Jenkins | Jenkins controller configuration | Own project folders and environment deployment jobs. |
 | Pipeline shared library | `devops-psl` | Reusable build, quality, deploy, health-check, and notification stages. |
@@ -21,11 +21,11 @@ Setup Jenkins and Delivery Jenkins can initially be two controllers. DeployHub c
 
 1. The developer submits the repository, stack, environment, target VM, VM state, branch, stack-specific application port, optional domain, and Jenkins Secret file credential IDs for `.env` and `.docker.env`. DeployHub derives the project user/group names and normalized environment name. Targets are entered from real inventory in onboarding; the old demo VM records are not offered.
 2. DeployHub stores the request and triggers Setup Jenkins' `setup-trigger` job with `DEPLOYHUB_REQUEST_ID`, `PROJECT_NAME`, `STACK`, `REPOSITORY_URL`, and `REQUEST_JSON`.
-3. Setup Jenkins checks out the ops repository. For each environment, it writes the request's `ansibleVars` to a temporary JSON file in its workspace, builds an Ansible inventory entry from the submitted target host and SSH inventory credentials, and runs `ansible-playbook ... -e @<that-file>`. The Ansible playbook must not load a project `var.yml`; `server_state` is supplied by onboarding as `new` or `existing`.
+3. Setup Jenkins checks out this repository. It commits the generated `Jenkinsfile` and `.jenkins/project.yml` to each selected application branch, checks out the branch with the Bitbucket Jenkins credential, and copies that source tree to the target through Ansible. Per-environment Ansible values are temporary JSON files; `server_state` is supplied by onboarding as `new` or `existing`.
 4. For a new VM, pause after Ansible and have an operator register the VM as a Delivery Jenkins SSH agent using the SSH details already maintained in Jenkins/VM inventory. Use the selected VM's name as its default agent label; resume setup after it is online. Existing VM mode verifies that expected agent is already online.
-5. The setup pipeline clones the application repo into `/var/www/html/{env}/{project-name}`, provisions its project user/group and directories, supplies `.env` and `.docker.env` from Jenkins credentials, and configures Docker/Nginx according to the SOP.
-6. The pipeline uses the Job DSL from the ops repo to create the project folder and one Delivery Jenkins job per environment. Each job points at the application repo and that environment's branch; the app Jenkinsfile calls `commonPipeline` from `devops-psl`.
-7. Setup Jenkins triggers the first Delivery Jenkins build. The shared library deploys with Docker Compose and verifies container health and the local endpoint.
+5. Ansible creates the project user/group and `/var/www/html/{env}/{project-name}`, copies the authenticated application checkout there, supplies `.env` and `.docker.env` from Jenkins Secret file credentials, and configures Docker/Nginx according to the SOP.
+6. Setup Jenkins triggers the `deployhub-delivery-seed` job on Delivery Jenkins. That job runs `ops/jenkins/dsl/DeliveryJobs.groovy` to create the project folder and one Delivery Jenkins job per environment. Each job points at the application repo and that environment's branch; the app Jenkinsfile calls `commonPipeline` from `devops-psl`.
+7. Setup Jenkins triggers the first Delivery Jenkins build. The shared library syncs the authenticated Jenkins checkout into the persistent project directory and deploys with Docker Compose. Setup Jenkins then runs `verify-http.yml` against the target's local Nginx vhost.
 8. On successful verification, DeployHub registers the project. DNS and SSL are a separate approval-gated step; the request's domain is passed to setup automation but must not be publicly mapped before health verification.
 
 For an existing project, the wizard selects that project and submits `operation: "add-environment"`. VM base provisioning and agent registration are skipped when already satisfied, while the environment directory, repo checkout, environment credentials, delivery job, deployment, and verification still run.
@@ -115,10 +115,11 @@ Allowed step names: `vm`, `agent`, `repo`, `pipeline`, `deploy`, `verify`. Allow
 
 In Docker Compose, DeployHub calls the Jenkins controllers by Compose service DNS name (for example `http://setup-jenkins:8080` and `http://delivery-jenkins:8080`); Jenkins calls DeployHub using the API service name (for example `http://api:4000`). Do not use `localhost` between containers. In an orchestrated environment, replace these names with internal service DNS. Only the UI/API entry point should be exposed publicly; Jenkins, PostgreSQL, and the Ansible agent remain on private networks.
 
-## Current repo alignment work
+## Current implementation status
 
-- `devops-ansible` now runs the complete project role for both `new` and `existing` targets; only new targets run base VM provisioning. This also removes the broken reference to absent `nginx-conf` task files.
-- `devops-psl` now has a Jenkinsfile entry template that calls `commonPipeline`. DeployHub's generated `.jenkins/project.yml` supplies the `app`, `agents`, `workspaces`, and `deploy` fields that the shared library reads.
-- The setup-trigger pipeline and Job DSL still need to be added in the ops repo and installed on their Jenkins controllers. They must create jobs in Delivery Jenkins, wait for the manual agent-registration step on new VMs, and issue the callback events defined above.
-- The current Ansible playbook accepts `nodejs`, `php`, `java`, `react`, and `wordpress`, while DeployHub offers `php-laravel`, `nodejs`, `java`, `wordpress`, and generic `docker`. The setup pipeline must map `php-laravel` to the `php` role; generic `docker` needs a dedicated Ansible role or an application stack selection before it can provision correctly.
+- The Ansible playbook and role tree are now in `ops/ansible`. New targets run base provisioning; existing targets skip those base installation steps and still run common project setup. Local inventories and old variable files were not copied.
+- `devops-psl` remains separate and has a Jenkinsfile template that calls `commonPipeline`. Its local `deployStrategy` checkout has also been updated to sync the authenticated Jenkins workspace to the persistent app directory while preserving `.env` and `.docker.env`; this change must be reviewed and published to the shared-library repository before Delivery Jenkins uses it. DeployHub's generated `.jenkins/project.yml` supplies the `app`, `agents`, `workspaces`, and `deploy` fields that the shared library reads.
+- `ops/jenkins` now contains the setup-trigger pipeline, Delivery Jenkins seed pipeline, controller Job DSL, and per-project Job DSL. These scripts are source-controlled but still require one-time Jenkins bootstrap, plugins, credentials, and agent labels before live use.
+- The API maps `php-laravel` to the Ansible `php` role. Generic `docker` has no matching application role and is rejected by the live setup pipeline; add a role before offering it for live onboarding.
 - Each application repo needs the required Docker and environment-independent pipeline files. Environment-specific secret files are supplied during setup and must remain untracked.
+- Real end-to-end setup has not been verified. The local mock workflow demonstrates the UI/API state flow but does not provision a VM or deploy an application. The new shared-library sync change removes the need for Bitbucket credentials on the VM, but it has not yet been pushed to or loaded by Delivery Jenkins.

@@ -1,0 +1,13 @@
+server {
+    listen 80;
+    server_name {{ domain | default(project_name ~ '-' ~ ENV ~ '.com', true) }};
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
+
+    access_log /var/log/nginx/{{ project_name }}_access.log;
+    error_log  /var/log/nginx/{{ project_name }}_error.log;
+}

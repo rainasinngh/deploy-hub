@@ -1,0 +1,14 @@
+
+- name: server upgrade and update
+  block:
+    - name: gather facts
+      setup:
+        gather_subset: distribution,!all,!min
+
+    - name: Update Ubuntu Server Packages
+      apt:
+        update_cache: yes
+
+    - name: Upgrade Ubuntu Server Packages
+      apt:
+        upgrade: yes

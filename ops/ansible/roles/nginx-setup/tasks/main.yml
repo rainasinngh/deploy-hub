@@ -1,0 +1,15 @@
+#===============================================================================#
+#                          Install and Enable Nginx                             #                         
+#===============================================================================#
+- name: Install and enable nginx service
+  block:
+    - name: Install Nginx Service
+      apt: 
+        name: nginx
+        state: present
+
+    - name: Start & Enable Nginx Service
+      service:
+        name: nginx
+        state: started
+        enabled: yes

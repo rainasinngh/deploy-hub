@@ -1,0 +1,15 @@
+---
+
+##### The file contains all the required system dependencies ######
+
+- name: Install common system dependencies
+  apt:
+    name:
+      - apt-transport-https
+      - ca-certificates
+      - curl
+      - software-properties-common
+      - build-essential
+      - rsync
+    state: present
+    update_cache: yes

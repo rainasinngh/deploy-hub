@@ -1,0 +1,66 @@
+---
+# tasks file for giden
+
+# This playbook is for setup of java application 
+
+- name: java-setup
+  block:
+    - name: Install java
+      apt: 
+        name: "openjdk-{{ java_version }}-jdk"
+        update_cache: yes
+        state: present
+
+    
+    - name: Install Maven
+      ansible.builtin.apt:
+        name: maven
+        state: present
+        update_cache: yes
+
+
+    # Non-interactive default: run tests unless Setup Jenkins explicitly
+    # supplies maven_skip_tests=true as an extra var.
+    - name: Set Maven test flag
+      ansible.builtin.set_fact:
+        maven_test_flag: "{{ '-Dmaven.test.skip=true' if (maven_skip_tests | default(false) | bool) else '' }}"
+
+    # ---------- Build Java app ----------
+    - name: Build Java app using Maven
+      ansible.builtin.command: mvn clean install {{ maven_test_flag }} -P{{ buildProfile }}
+      args:
+        chdir: /var/www/html/{{ ENV }}/{{ project_name }}/{{ project_subdir }}
+    
+##### Define the project_subdir in the main var file 
+
+    - name: Create systemd service for Java app
+      template:
+        src: java-app.service.j2
+        dest: /etc/systemd/system/{{ project_name }}.service
+        mode: '0644'
+      
+
+    - name: Enable and start Java app service
+      systemd:
+        name: "{{ project_name }}"
+        enabled: yes
+        state: started
+      
+
+    - name:  add nginx site
+      ansible.builtin.template:
+        src: java-nginx.conf.j2
+        dest: /etc/nginx/sites-available/{{project_name}}-{{ENV}}.com.conf
+
+    - name: create softlink from sites-enabled
+      ansible.builtin.file:
+        src: /etc/nginx/sites-available/{{project_name}}-{{ENV}}.com.conf
+        dest: /etc/nginx/sites-enabled/{{project_name}}-{{ENV}}.com.conf
+        state: link
+
+    - name: Reload Nginx to apply config
+      service:
+        name: nginx
+        state: reloaded
+      
+

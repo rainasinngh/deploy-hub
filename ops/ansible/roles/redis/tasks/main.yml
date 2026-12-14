@@ -1,0 +1,61 @@
+---
+# tasks file for roles/redis
+- name: Ensure group "redis-uat" exists
+  ansible.builtin.group:
+    name: redis-uat
+    state: present
+
+- name: create project specific user
+  ansible.builtin.user:
+    name: redis-uat
+    group: redis-uat
+    groups: docker
+    shell: /bin/bash
+
+- name: create ssh & project directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: redis-uat
+    group: redis-uat
+    mode: 0755
+  loop:
+    - /home/redis-uat/.ssh
+    - /var/www/html/redis
+
+- name: create project data directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: redis-uat
+    group: redis-uat
+    mode: 0700
+  loop:
+    - /home/redis-uat/redis-uat-data
+
+- name: Copy redis container files
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: redis-uat
+    group: redis-uat
+  with_items:
+    - { src: init.redis, dest: '/var/www/html/redis'}
+    - { src: docker-compose.yml, dest: '/var/www/html/redis'}
+
+- name: create authorized_keys file
+  ansible.builtin.file:
+    path: /home/redis-uat/.ssh/authorized_keys
+    state: touch
+    owner: redis-uat
+    group: redis-uat
+    mode: 0644
+    modification_time: preserve
+    access_time: preserve
+
+- name: change project ownership
+  ansible.builtin.file:
+    path: /var/www/html/redis
+    recurse: yes
+    owner: redis-uat
+    group: redis-uat

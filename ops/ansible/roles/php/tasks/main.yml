@@ -1,0 +1,9 @@
+---
+
+- name: Run dockerized-setup
+  include_tasks: docker.yml
+  when: dockerize == "y"
+ 
+- name: Run non-docker setup 
+  include_tasks: non-docker.yml
+  when: dockerize == "n" 

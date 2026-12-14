@@ -1,0 +1,36 @@
+
+#==============================================================================#
+#                          React-setup (docker)                                #                         
+#==============================================================================#
+
+- name: React Docker setup
+  block:
+    - name: Build docker-containers
+      ansible.builtin.command:
+        cmd: docker-compose up -d --build
+      become: true
+      args:
+        chdir: /var/www/html/{{ ENV }}/{{ project_name }}
+
+    - name: Copy built files from container to host
+      ansible.builtin.command:
+        cmd: docker cp {{project_name}}_react_1:/app/build /var/www/html/{{ENV}}/{{project_name}}/
+      become: true
+      ignore_errors: yes
+
+    - name: Add ngiinx-site
+      ansible.builtin.template:
+        src: react-nginx.conf.j2
+        dest: /etc/nginx/sites-available/{{ project_name }}-{{ ENV }}.com.conf
+        mode: '0644'
+
+    - name: create symlink to enable site 
+      ansible.builtin.file:
+        src: /etc/nginx/sites-available/{{ project_name }}-{{ ENV }}.com.conf
+        dest: /etc/nginx/sites-enabled/{{ project_name }}-{{ ENV }}.com.conf
+
+    - name: Restart nginx for React Docker
+      service: 
+        name: nginx
+        state: restarted
+        enabled: yes

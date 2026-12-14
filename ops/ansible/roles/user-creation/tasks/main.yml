@@ -1,0 +1,18 @@
+---
+
+# The task is for user and group creation
+# DeployHub supplies groupname and username through Ansible extra vars
+
+- name: create user
+  block:
+    - name: Ensure group exists
+      ansible.builtin.group:
+        name: "{{groupname}}"
+        state: present
+
+    - name: Ensure user exists
+      ansible.builtin.user:
+        name: "{{username}}"
+        shell: /bin/bash
+        groups: "{{groupname}}"
+        append: yes

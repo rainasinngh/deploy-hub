@@ -1,0 +1,22 @@
+server {
+    listen 80;
+    server_name {{ domain | default(project_name ~ '-' ~ ENV ~ '.com', true) }};
+
+    root /var/www/html/{{ ENV }}/{{ project_name }};
+    index index.php index.html;
+
+    location / {
+        try_files $uri $uri/ /index.php?$args;
+    }
+
+    location ~ \.php$ {
+        include snippets/fastcgi-php.conf;
+        fastcgi_pass unix:/run/php/php7.4-fpm.sock;   # adjust PHP version if needed
+        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+        include fastcgi_params;
+    }
+
+    location ~ /\.ht {
+        deny all;
+    }
+}
