@@ -91,7 +91,12 @@ function validateConfig(body) {
     if (e.domain && !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i.test(e.domain)) {
       throw badRequest(`Invalid domain for ${e.name}`);
     }
-    for (const [field, value] of [['webPort', e.webPort], ['phpPort', e.phpPort]]) {
+    const relevantPorts = stack === 'php-laravel'
+      ? [['phpPort', e.phpPort]]
+      : ['nodejs', 'java'].includes(stack)
+        ? [['webPort', e.webPort]]
+        : [];
+    for (const [field, value] of relevantPorts) {
       if (value !== undefined && (!/^\d+$/.test(String(value)) || Number(value) < 1 || Number(value) > 65535)) {
         throw badRequest(`Invalid ${field} for ${e.name}; use a port from 1 to 65535`);
       }
@@ -121,8 +126,8 @@ function validateConfig(body) {
       appEnvContent: String(e.appEnvContent || ''),
       dockerEnvContent: String(e.dockerEnvContent || ''),
       agentLabel: (e.agentLabel || '').trim(),
-      webPort: e.webPort ? Number(e.webPort) : null,
-      phpPort: e.phpPort ? Number(e.phpPort) : null,
+      webPort: ['nodejs', 'java'].includes(stack) && e.webPort ? Number(e.webPort) : null,
+      phpPort: stack === 'php-laravel' && e.phpPort ? Number(e.phpPort) : null,
     })),
   };
 }

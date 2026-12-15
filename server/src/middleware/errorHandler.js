@@ -19,6 +19,21 @@ export function errorHandler(err, req, res, next) {
     status,
     errorName: err.name || 'Error',
     error: err.message || 'Internal Server Error',
+    ...(req.path?.startsWith('/api/onboard/') ? {
+      onboarding: {
+        stack: req.body?.stack,
+        deployMode: req.body?.deployMode,
+        operation: req.body?.operation,
+        environments: Array.isArray(req.body?.environments)
+          ? req.body.environments.map((environment) => ({
+              name: environment?.name,
+              vmSetup: environment?.vmSetup,
+              webPort: environment?.webPort,
+              phpPort: environment?.phpPort,
+            }))
+          : [],
+      },
+    } : {}),
     ...(status >= 500 && err.stack ? { stack: err.stack } : {}),
   };
   if (status >= 500) logger.error(fields, 'request failed');
