@@ -75,8 +75,6 @@ function validateConfig(body) {
     if (!VALID_ENVS.includes(e.name)) throw badRequest(`Invalid environment "${e.name}"`);
     if (!e.vmId) throw badRequest(`Select a VM for the ${e.name} environment`);
     if (!String(e.branch || '').trim()) throw badRequest(`Enter a deployment branch for the ${e.name} environment`);
-    const appEnvCredentialId = String(e.appEnvCredentialId || e.secretsCredentialId || '').trim();
-    const dockerEnvCredentialId = String(e.dockerEnvCredentialId || '').trim();
     const appEnvContent = String(e.appEnvContent || '');
     const dockerEnvContent = String(e.dockerEnvContent || '');
     totalEnvironmentBytes += Buffer.byteLength(appEnvContent, 'utf8') + Buffer.byteLength(dockerEnvContent, 'utf8');
@@ -119,8 +117,6 @@ function validateConfig(body) {
       vmSetup: e.vmSetup,
       branch: (e.branch || '').trim(),
       domain: (e.domain || '').trim(),
-      appEnvCredentialId: (e.appEnvCredentialId || e.secretsCredentialId || '').trim(),
-      dockerEnvCredentialId: (e.dockerEnvCredentialId || '').trim(),
       appEnvContent: String(e.appEnvContent || ''),
       dockerEnvContent: String(e.dockerEnvContent || ''),
       agentLabel: (e.agentLabel || '').trim(),
@@ -284,12 +280,8 @@ async function processOnboarding(id, cfg) {
     for (const environment of environments) {
       const envKey = environment.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
       const credentialPrefix = `deployhub-${id.slice(0, 8)}-${envKey}`;
-      const appEnvCredentialId = environment.appEnvContent
-        ? `${credentialPrefix}-app-env`
-        : environment.appEnvCredentialId;
-      const dockerEnvCredentialId = environment.dockerEnvContent
-        ? `${credentialPrefix}-docker-env`
-        : environment.dockerEnvCredentialId;
+      const appEnvCredentialId = environment.appEnvContent ? `${credentialPrefix}-app-env` : undefined;
+      const dockerEnvCredentialId = environment.dockerEnvContent ? `${credentialPrefix}-docker-env` : undefined;
       if (environment.appEnvContent) {
         await jenkins.createSetupSecretFile(appEnvCredentialId, '.env', environment.appEnvContent, `Temporary DeployHub ${cfg.name} ${environment.name} application environment`);
         createdCredentialIds.push(appEnvCredentialId);
@@ -360,13 +352,13 @@ router.post(
   asyncHandler(async (req, res) => {
     const cfg = await resolveConfig(req.body);
     for (const environment of cfg.environments) {
-      if (cfg.stack === 'php-laravel' && !environment.appEnvContent && !environment.appEnvCredentialId) {
+      if (cfg.stack === 'php-laravel' && !environment.appEnvContent) {
         throw badRequest(`Enter the application .env values for ${environment.name}`);
       }
-      if (cfg.deployMode === 'dockerized' && cfg.stack === 'php-laravel' && !environment.dockerEnvContent && !environment.dockerEnvCredentialId) {
+      if (cfg.deployMode === 'dockerized' && cfg.stack === 'php-laravel' && !environment.dockerEnvContent) {
         throw badRequest(`Enter the Docker Compose environment values for ${environment.name}`);
       }
-      if (cfg.deployMode === 'dockerized' && cfg.stack === 'java' && !environment.dockerEnvContent && !environment.dockerEnvCredentialId) {
+      if (cfg.deployMode === 'dockerized' && cfg.stack === 'java' && !environment.dockerEnvContent) {
         throw badRequest(`Enter the Docker Compose environment values for ${environment.name}`);
       }
     }

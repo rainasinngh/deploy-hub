@@ -10,7 +10,7 @@ import Tracker from '../components/Tracker.jsx';
 import { IconCheck, IconChevronRight, IconArrowLeft, IconRocket } from '../lib/icons.jsx';
 import { stackLabel } from '../lib/format.js';
 
-const STEP_LABELS = ['Repository', 'Stack', 'Environments', 'Variables', 'Preview', 'Confirm'];
+const STEP_LABELS = ['Repository', 'Stack', 'Deployment', 'Environments', 'Variables', 'Preview', 'Confirm'];
 const ALL_ENVS = ['QA', 'UAT', 'PROD', 'QA-SAAS'];
 const ENV_DESC = { QA: 'Quality assurance', UAT: 'User acceptance', PROD: 'Production', 'QA-SAAS': 'SaaS QA tenant' };
 const STACKS = [
@@ -53,6 +53,7 @@ export default function Onboard() {
   const [addingVm, setAddingVm] = useState(false);
   const [preview, setPreview] = useState(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState('');
   const [fileTab, setFileTab] = useState('project.yml');
 
   const [phase, setPhase] = useState('wizard'); // wizard | provisioning
@@ -147,8 +148,6 @@ export default function Onboard() {
         vmSetup: '',
         branch: '',
         domain: '',
-        appEnvCredentialId: '',
-        dockerEnvCredentialId: '',
         appEnvContent: '',
         dockerEnvContent: '',
         webPort: '',
@@ -183,6 +182,7 @@ export default function Onboard() {
 
   async function loadPreview() {
     setPreviewLoading(true);
+    setPreviewError('');
     try {
       const p = await api.onboard.preview({
         name, repoUrl, stack, deployMode, environments: envArray(),
@@ -190,6 +190,8 @@ export default function Onboard() {
       });
       setPreview(p);
     } catch (e) {
+      setPreview(null);
+      setPreviewError(e.message);
       toast.error('Preview failed', e.message);
     } finally {
       setPreviewLoading(false);
@@ -214,17 +216,21 @@ export default function Onboard() {
     if (!e.vmId || !e.vmSetup || !e.branch.trim()) return false;
     if (['nodejs', 'java'].includes(stack) && (!e.webPort || Number(e.webPort) < 1 || Number(e.webPort) > 65535)) return false;
     if (stack === 'php-laravel' && (!e.phpPort || Number(e.phpPort) < 1 || Number(e.phpPort) > 65535)) return false;
+    if (deployMode === 'flat' && stack === 'java' && !environmentOptions[e.name]?.projectSubdir?.trim()) return false;
+    return true;
+  });
+  const variablesReady = envArray().every((e) => {
     if (stack === 'php-laravel' && !environmentOptions[e.name]?.appEnvContent?.trim()) return false;
     if (deployMode === 'dockerized' && stack === 'php-laravel' && !environmentOptions[e.name]?.dockerEnvContent?.trim()) return false;
     if (deployMode === 'dockerized' && stack === 'java' && !environmentOptions[e.name]?.dockerEnvContent?.trim()) return false;
-    if (deployMode === 'flat' && stack === 'java' && !environmentOptions[e.name]?.projectSubdir?.trim()) return false;
     return true;
   });
   const canLeave = [
     name.trim() && repoState.status === 'valid',
     Boolean(stack) && !detecting,
+    Boolean(deployMode),
     envsReady,
-    true,
+    variablesReady,
     Boolean(preview) && !previewLoading,
     true,
   ];
@@ -234,7 +240,7 @@ export default function Onboard() {
     const next = step + 1;
     setStep(next);
     if (next === 1 && !detection && operation === 'new-project') runDetect();
-    if (next === 4) loadPreview();
+    if (next === 5) loadPreview();
   }
   const goBack = () => setStep((s) => Math.max(0, s - 1));
 
@@ -320,7 +326,7 @@ export default function Onboard() {
       <div className="content onboarding-content">
         <div className="onboarding-layout">
           <section className="onboarding-main">
-          <div className="onboard-heading"><div><span className="section-kicker">APPLICATION SETUP</span><h2>From repository to ready-to-deploy</h2><p>Review each stage before DeployHub sends the setup request to Jenkins.</p></div><span className="onboard-time">6 steps <i>·</i> Preview before launch</span></div>
+          <div className="onboard-heading"><div><span className="section-kicker">APPLICATION SETUP</span><h2>From repository to ready-to-deploy</h2><p>Review each stage before DeployHub sends the setup request to Jenkins.</p></div><span className="onboard-time">7 steps <i>·</i> Preview before launch</span></div>
           <WizardSteps steps={STEP_LABELS} current={step} />
 
           <div className="card card-pad">
@@ -413,7 +419,7 @@ export default function Onboard() {
                             type="radio"
                             name="stack"
                             checked={stack === s.value}
-                            onChange={() => setStack(s.value)}
+                            onChange={() => { setStack(s.value); if (s.value === 'wordpress') setDeployMode('dockerized'); }}
                             disabled={operation === 'add-environment'}
                           />
                           <div>
@@ -423,27 +429,32 @@ export default function Onboard() {
                         </label>
                       ))}
                     </div>
-                    <div className="field mt-16">
-                      <label className="label">Deployment type</label>
-                      <div className="choice-grid deploy-mode-grid">
-                        <label className={`choice ${deployMode === 'dockerized' ? 'selected' : ''}`}>
-                          <input type="radio" name="deployMode" checked={deployMode === 'dockerized'} onChange={() => setDeployMode('dockerized')} disabled={operation === 'add-environment'} />
-                          <div><div className="choice-title">Dockerized</div><div className="choice-sub">Build and run the application with Docker Compose.</div></div>
-                        </label>
-                        <label className={`choice ${deployMode === 'flat' ? 'selected' : ''} ${stack === 'wordpress' ? 'disabled' : ''}`}>
-                          <input type="radio" name="deployMode" checked={deployMode === 'flat'} onChange={() => setDeployMode('flat')} disabled={operation === 'add-environment' || stack === 'wordpress'} />
-                          <div><div className="choice-title">Flat setup</div><div className="choice-sub">Install the runtime directly on the VM; Nginx serves or proxies the app. {stack === 'wordpress' ? 'Not available for WordPress yet.' : ''}</div></div>
-                        </label>
-                      </div>
-                      {operation === 'add-environment' && <div className="hint">The existing project's deployment type is kept for additional environments.</div>}
-                    </div>
                   </>
                 )}
               </div>
             )}
 
-            {/* Step 3 — Environments */}
+            {/* Step 3 — Deployment mode */}
             {step === 2 && (
+              <div>
+                <h2 style={{ marginBottom: 8 }}>Choose a deployment mode</h2>
+                <p className="hint" style={{ marginTop: 0 }}>Choose how DeployHub will run this stack on the target VM.</p>
+                <div className="choice-grid deploy-mode-grid mt-16">
+                  <label className={`choice ${deployMode === 'dockerized' ? 'selected' : ''}`}>
+                    <input type="radio" name="deployMode" checked={deployMode === 'dockerized'} onChange={() => setDeployMode('dockerized')} disabled={operation === 'add-environment'} />
+                    <div><div className="choice-title">Dockerized</div><div className="choice-sub">Build and run the application with Docker Compose.</div></div>
+                  </label>
+                  <label className={`choice ${deployMode === 'flat' ? 'selected' : ''} ${stack === 'wordpress' ? 'disabled' : ''}`}>
+                    <input type="radio" name="deployMode" checked={deployMode === 'flat'} onChange={() => setDeployMode('flat')} disabled={operation === 'add-environment' || stack === 'wordpress'} />
+                    <div><div className="choice-title">Flat setup</div><div className="choice-sub">Install the runtime directly on the VM; Nginx serves or proxies the app. {stack === 'wordpress' ? 'Not available for WordPress yet.' : ''}</div></div>
+                  </label>
+                </div>
+                {operation === 'add-environment' && <div className="hint mt-8">This project already uses {deployMode === 'dockerized' ? 'Dockerized deployment' : 'Flat setup'}; additional environments keep the same mode.</div>}
+              </div>
+            )}
+
+            {/* Step 4 — Environments */}
+            {step === 3 && (
               <div>
                 <h2 style={{ marginBottom: 8 }}>Environments</h2>
                 <p className="hint" style={{ marginTop: 0 }}>
@@ -531,11 +542,11 @@ export default function Onboard() {
               </div>
             )}
 
-            {/* Step 4 — Environment variables */}
-            {step === 3 && (
+            {/* Step 5 — Environment variables */}
+            {step === 4 && (
               <div>
                 <h2 style={{ marginBottom: 8 }}>Environment variables</h2>
-                <p className="hint" style={{ marginTop: 0 }}>Enter KEY=value lines for each environment. Values are sent to Setup Jenkins' credential store for this setup run; they are excluded from previews, Jenkins build parameters, and DeployHub's saved onboarding record.</p>
+                <p className="hint" style={{ marginTop: 0 }}>Enter KEY=value lines for each environment. DeployHub sends these files to Setup Jenkins, which temporarily binds them while Ansible installs them on the target VM. The raw values are excluded from previews, Jenkins build parameters, and DeployHub's saved onboarding record.</p>
                 <div className="stack-gap mt-16">
                   {envArray().map((environment) => (
                     <section className="card card-pad" key={environment.name}>
@@ -553,12 +564,12 @@ export default function Onboard() {
                     </section>
                   ))}
                 </div>
-                <div className="hint mt-16">DeployHub creates temporary Jenkins Secret file credentials for supplied files. Setup Jenkins deletes those temporary credentials after setup completes.</div>
+                <div className="hint mt-16">You don’t need to create Jenkins credentials or enter credential IDs. DeployHub creates temporary file credentials for this setup, then Setup Jenkins deletes them after the run.</div>
               </div>
             )}
 
-            {/* Step 5 — Preview */}
-            {step === 4 && (
+            {/* Step 6 — Preview */}
+            {step === 5 && (
               <div>
                 <h2 style={{ marginBottom: 8 }}>Preview generated files</h2>
                 {previewLoading ? (
@@ -579,14 +590,20 @@ export default function Onboard() {
                     </div>
                     <pre className="pre-file">{fileTab === 'project.yml' ? preview.projectYml : fileTab === 'Jenkinsfile' ? preview.jenkinsfile : JSON.stringify(preview.ansibleVars, null, 2)}</pre>
                   </>
+                ) : previewError ? (
+                  <div>
+                    <div className="inline-error">Could not generate preview: {previewError}</div>
+                    <button className="btn mt-8" onClick={loadPreview} disabled={previewLoading}>Retry preview</button>
+                    <div className="hint mt-8">If the values are incorrect, go back to Environments and check the selected VM, server state, branch, and application port.</div>
+                  </div>
                 ) : (
-                  <div className="muted">No preview available.</div>
+                  <div className="muted">No preview available. Try generating it again.</div>
                 )}
               </div>
             )}
 
-            {/* Step 6 — Confirm */}
-            {step === 5 && (
+            {/* Step 7 — Confirm */}
+            {step === 6 && (
               <div>
                 <h2 style={{ marginBottom: 8 }}>Confirm</h2>
                 <p className="hint" style={{ marginTop: 0 }}>Review the configuration before provisioning.</p>
@@ -614,7 +631,7 @@ export default function Onboard() {
               <button className="btn" onClick={goBack} disabled={step === 0}>
                 <IconArrowLeft size={14} /> Back
               </button>
-              {step < 5 ? (
+              {step < 6 ? (
                 <button className="btn btn-primary" onClick={goNext} disabled={!canLeave[step]}>
                   Next <IconChevronRight size={14} />
                 </button>
@@ -636,7 +653,7 @@ export default function Onboard() {
             <div className="rail-detail"><span>Environments</span><strong>{envArray().length ? envArray().map((e) => e.name).join(', ') : 'Choose in step 3'}</strong></div>
             <div className="rail-targets">{envArray().length ? envArray().map((env) => <div className="rail-target" key={env.name}><span className="env-dot" /><span><strong>{env.name}</strong><small>{vmName(env.vmId)}{env.branch ? ` · ${env.branch}` : ''}</small></span></div>) : <div className="rail-empty">Your selected targets and branches will appear here as you configure them.</div>}</div>
             <div className="rail-flow"><span className="section-kicker">SETUP JOURNEY</span>{STEP_LABELS.map((label, i) => <div className={`rail-flow-step ${i < step ? 'complete' : i === step ? 'current' : ''}`} key={label}><span>{i < step ? <IconCheck size={13} /> : String(i + 1).padStart(2, '0')}</span>{label}</div>)}</div>
-            <div className="rail-note"><IconRocket size={15} /><span>Preview generated files before confirmation. Environment values are transferred through temporary Jenkins credentials.</span></div>
+            <div className="rail-note"><IconRocket size={15} /><span>Preview generated files before confirmation. Environment files are transferred through Setup Jenkins and installed on the target VM by Ansible.</span></div>
           </aside>
         </div>
       </div>
