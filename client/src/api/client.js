@@ -13,6 +13,7 @@ async function request(path, options = {}) {
     const err = new Error(data?.error || `Request failed (${res.status})`);
     err.status = res.status;
     err.data = data;
+    err.requestId = data?.requestId || res.headers.get('x-request-id') || null;
     throw err;
   }
   return data;

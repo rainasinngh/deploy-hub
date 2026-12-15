@@ -9,6 +9,7 @@ import { jobName, slugify } from '../utils/jobName.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { badRequest, notFoundError, unavailableError } from '../utils/ApiError.js';
 import { timingSafeEqual } from 'node:crypto';
+import { logger } from '../utils/logger.js';
 
 const router = Router();
 
@@ -337,6 +338,7 @@ async function processOnboarding(id, cfg) {
     }, { by: 'you' });
     await store.updateOnboarding(id, { setupQueueUrl: triggered.queueUrl || null });
   } catch (err) {
+    logger.error({ requestId: id, operation: cfg.operation, stackName: cfg.stack, deployMode: cfg.deployMode, errorName: err.name || 'Error', error: err.message, ...(err.stack ? { stack: err.stack } : {}) }, 'onboarding setup trigger failed');
     await Promise.allSettled(createdCredentialIds.map((credentialId) => jenkins.deleteSetupCredential(credentialId)));
     const rec = await store.getOnboarding(id);
     if (rec) {

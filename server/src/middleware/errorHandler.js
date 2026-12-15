@@ -1,7 +1,8 @@
 import { ApiError } from '../utils/ApiError.js';
+import { logger } from '../utils/logger.js';
 
 export function notFound(req, res, next) {
-  next(new ApiError(404, `Not found: ${req.method} ${req.originalUrl}`));
+  next(new ApiError(404, `Not found: ${req.method} ${req.path}`));
 }
 
 // Central error handler. Integration failures (Jenkins/Bitbucket
@@ -9,10 +10,18 @@ export function notFound(req, res, next) {
 // eslint-disable-next-line no-unused-vars
 export function errorHandler(err, req, res, next) {
   const status = err.status || (err.name === 'FetchError' ? 502 : 500);
-  const payload = { error: err.message || 'Internal Server Error' };
+  const payload = { error: err.message || 'Internal Server Error', requestId: req.requestId };
   if (err.details) payload.details = err.details;
-  if (status >= 500) {
-    console.error(`[error] ${req.method} ${req.originalUrl}:`, err);
-  }
+  const fields = {
+    requestId: req.requestId,
+    method: req.method,
+    path: req.path,
+    status,
+    errorName: err.name || 'Error',
+    error: err.message || 'Internal Server Error',
+    ...(status >= 500 && err.stack ? { stack: err.stack } : {}),
+  };
+  if (status >= 500) logger.error(fields, 'request failed');
+  else if (status >= 400) logger.warn(fields, 'request rejected');
   res.status(status).json(payload);
 }

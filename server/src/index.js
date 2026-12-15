@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import morgan from 'morgan';
+import { randomUUID } from 'node:crypto';
 import config from './config.js';
 import store from './db/store.js';
 import * as jenkins from './services/jenkins.js';
@@ -15,8 +16,16 @@ import onboardingRoutes from './routes/onboarding.js';
 const app = express();
 
 app.use(cors({ origin: config.corsOrigin }));
+app.use((req, res, next) => {
+  const suppliedId = req.get('x-request-id');
+  req.requestId = suppliedId && /^[A-Za-z0-9._-]{1,80}$/.test(suppliedId) ? suppliedId : randomUUID();
+  res.setHeader('x-request-id', req.requestId);
+  next();
+});
+morgan.token('request-id', (req) => req.requestId || '-');
+morgan.token('request-path', (req) => req.path || '-');
+app.use(morgan(':date[iso] :request-id :method :request-path :status :response-time ms bytes=:res[content-length]'));
 app.use(express.json({ limit: '1mb' }));
-app.use(morgan('dev'));
 
 // All application endpoints live under /api.
 app.use('/api', healthRoutes);

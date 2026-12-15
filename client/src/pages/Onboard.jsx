@@ -13,6 +13,7 @@ import { stackLabel } from '../lib/format.js';
 const STEP_LABELS = ['Repository', 'Stack', 'Deployment', 'Environments', 'Variables', 'Preview', 'Confirm'];
 const ALL_ENVS = ['QA', 'UAT', 'PROD', 'QA-SAAS'];
 const ENV_DESC = { QA: 'Quality assurance', UAT: 'User acceptance', PROD: 'Production', 'QA-SAAS': 'SaaS QA tenant' };
+const isValidPort = (value) => /^\d+$/.test(String(value ?? '')) && Number(value) >= 1 && Number(value) <= 65535;
 const STACKS = [
   { value: 'php-laravel', label: 'PHP / Laravel', hint: 'composer.json' },
   { value: 'nodejs', label: 'Node.js', hint: 'package.json' },
@@ -191,8 +192,9 @@ export default function Onboard() {
       setPreview(p);
     } catch (e) {
       setPreview(null);
-      setPreviewError(e.message);
-      toast.error('Preview failed', e.message);
+      const message = e.requestId ? `${e.message} (request ${e.requestId})` : e.message;
+      setPreviewError(message);
+      toast.error('Preview failed', message);
     } finally {
       setPreviewLoading(false);
     }
@@ -214,8 +216,8 @@ export default function Onboard() {
   // ---- Gating ----
   const envsReady = envArray().length > 0 && envArray().every((e) => {
     if (!e.vmId || !e.vmSetup || !e.branch.trim()) return false;
-    if (['nodejs', 'java'].includes(stack) && (!e.webPort || Number(e.webPort) < 1 || Number(e.webPort) > 65535)) return false;
-    if (stack === 'php-laravel' && (!e.phpPort || Number(e.phpPort) < 1 || Number(e.phpPort) > 65535)) return false;
+    if (['nodejs', 'java'].includes(stack) && !isValidPort(e.webPort)) return false;
+    if (stack === 'php-laravel' && !isValidPort(e.phpPort)) return false;
     if (deployMode === 'flat' && stack === 'java' && !environmentOptions[e.name]?.projectSubdir?.trim()) return false;
     return true;
   });
@@ -513,13 +515,15 @@ export default function Onboard() {
                             </div>
                             {['nodejs', 'java'].includes(stack) && <div className="field">
                               <label className="label">Application port</label>
-                              <input className="input" type="number" min="1" max="65535" value={environmentOptions[envName]?.webPort || ''} onChange={(e) => updateEnvironment(envName, { webPort: e.target.value })} placeholder={deployMode === 'dockerized' ? 'Host port published by Docker' : 'Application port'} />
+                              <input className="input" type="number" step="1" min="1" max="65535" value={environmentOptions[envName]?.webPort || ''} onChange={(e) => updateEnvironment(envName, { webPort: e.target.value })} placeholder={deployMode === 'dockerized' ? 'Host port published by Docker' : 'Application port'} />
                               <div className="hint">Nginx uses this port to reach the application process.</div>
+                              {environmentOptions[envName]?.webPort && !isValidPort(environmentOptions[envName]?.webPort) && <div className="inline-error">Enter a whole-number port from 1 to 65535.</div>}
                             </div>}
                             {stack === 'php-laravel' && <div className="field">
                               <label className="label">PHP-FPM port</label>
-                              <input className="input" type="number" min="1" max="65535" value={environmentOptions[envName]?.phpPort || ''} onChange={(e) => updateEnvironment(envName, { phpPort: e.target.value })} placeholder="Port from docker-compose.yml" />
+                              <input className="input" type="number" step="1" min="1" max="65535" value={environmentOptions[envName]?.phpPort || ''} onChange={(e) => updateEnvironment(envName, { phpPort: e.target.value })} placeholder="Port from docker-compose.yml" />
                               <div className="hint">Used by the generated Nginx configuration.</div>
+                              {environmentOptions[envName]?.phpPort && !isValidPort(environmentOptions[envName]?.phpPort) && <div className="inline-error">Enter a whole-number port from 1 to 65535.</div>}
                             </div>}
                             {deployMode === 'flat' && stack === 'java' && <>
                               <div className="field"><label className="label">Java version</label><input className="input" value={environmentOptions[envName]?.javaVersion || '21'} onChange={(e) => updateEnvironment(envName, { javaVersion: e.target.value })} placeholder="21" /></div>
