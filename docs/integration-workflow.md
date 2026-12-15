@@ -32,6 +32,15 @@ For an existing project, the wizard selects that project and submits `operation:
 
 ## Setup job parameters
 
+The preview has two generated application files plus a separate Ansible values
+payload. `.jenkins/project.yml` records the app, deployment mode, agent and
+workspace mappings, and per-environment settings; Delivery Jenkins' `devops-psl`
+shared library reads it. The generated `Jenkinsfile` calls that library and
+defines the delivery stages. Setup Jenkins commits those two files to each
+selected application branch. The Ansible values JSON is included separately in
+the setup request, written to a temporary Jenkins workspace file, passed to
+`ansible-playbook -e @...`, and deleted afterwards; it is not committed.
+
 `REQUEST_JSON` is JSON encoded as one Jenkins string parameter. Example shape:
 
 ```json
@@ -123,6 +132,7 @@ In Docker Compose, DeployHub calls the Jenkins controllers by Compose service DN
 - `ops/jenkins` now contains the setup-trigger pipeline, Delivery Jenkins seed pipeline, controller Job DSL, and per-project Job DSL. These scripts are source-controlled but still require one-time Jenkins bootstrap, plugins, credentials, and agent labels before live use.
 - The API maps `php-laravel` to the Ansible `php` role. Generic `docker` has no matching application role and is rejected by the live setup pipeline; add a role before offering it for live onboarding.
 - New projects persist their deployment mode. Dockerized mode runs the stack's Docker Ansible tasks; flat mode installs the selected runtime on the VM. Flat Node.js expects an `npm start` script, flat Java needs the Maven profile/subdirectory and a runnable JAR, flat Laravel uses the supplied `.env` and PHP-FPM, and flat WordPress is not yet supported.
+- Dockerized onboarding checks each selected branch recursively for a `Dockerfile` and at the repository root for `docker-compose.yml`, `docker-compose.yaml`, `compose.yml`, or `compose.yaml` before confirmation. A `.docker.env` file only supplies Compose variables; it does not replace either Docker file. Choose Flat setup for a Node.js app that has no Docker configuration.
 - Environment file contents are not stored in the database or sent as Jenkins build parameters. They travel from the browser to the API and into Setup Jenkins' Credentials store, so production deployments must use HTTPS for the DeployHub-to-Jenkins and browser-to-DeployHub connections.
 - Each application repo needs the required Docker and environment-independent pipeline files. Environment-specific secret files are supplied during setup and must remain untracked.
 - Real end-to-end setup has not been verified. The local mock workflow demonstrates the UI/API state flow but does not provision a VM or deploy an application. The new shared-library sync change removes the need for Bitbucket credentials on the VM, but it has not yet been pushed to or loaded by Delivery Jenkins.

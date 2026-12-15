@@ -575,12 +575,12 @@ export default function Onboard() {
             {/* Step 6 — Preview */}
             {step === 5 && (
               <div>
-                <h2 style={{ marginBottom: 8 }}>Preview generated files</h2>
+                <h2 style={{ marginBottom: 8 }}>Preview deployment configuration</h2>
                 {previewLoading ? (
                   <div className="center-state"><Spinner /> <span className="muted">Generating files…</span></div>
                 ) : preview ? (
                   <>
-                    <p className="hint" style={{ marginTop: 0 }}>Review the generated app files and the per-environment variables DeployHub will pass to Ansible. No project values are loaded from an Ansible var.yml file.</p>
+                    <p className="hint" style={{ marginTop: 0 }}>The first two tabs are generated files that Setup Jenkins commits to your selected Bitbucket branch. Ansible variables are a separate per-environment request payload, written to a temporary Jenkins workspace file and removed after setup; they are not committed.</p>
                     <div className="file-tabs mt-8">
                       <button className={`file-tab ${fileTab === 'project.yml' ? 'active' : ''}`} onClick={() => setFileTab('project.yml')}>
                         .jenkins/project.yml
@@ -589,7 +589,7 @@ export default function Onboard() {
                         Jenkinsfile
                       </button>
                       <button className={`file-tab ${fileTab === 'ansibleVars' ? 'active' : ''}`} onClick={() => setFileTab('ansibleVars')}>
-                        Ansible variables
+                        Ansible values (not committed)
                       </button>
                     </div>
                     <pre className="pre-file">{fileTab === 'project.yml' ? preview.projectYml : fileTab === 'Jenkinsfile' ? preview.jenkinsfile : JSON.stringify(preview.ansibleVars, null, 2)}</pre>

@@ -78,18 +78,26 @@ async function cloudValidateRepo(workspace, repoSlug) {
   };
 }
 
-async function cloudListFiles(workspace, repoSlug) {
+async function cloudListFiles(workspace, repoSlug, requestedBranch) {
   const repoRes = await cloudGetRepo(workspace, repoSlug);
   if (!repoRes.ok) throw new Error(`Bitbucket ${repoRes.status} fetching ${workspace}/${repoSlug}`);
   const repoData = await repoRes.json();
-  const branch = repoData.mainbranch?.name || 'main';
-
-  const res = await fetch(`${CLOUD_API}/repositories/${workspace}/${repoSlug}/src/${branch}/?pagelen=100`, {
-    headers: { Authorization: authHeader() },
-  });
-  if (!res.ok) throw new Error(`Bitbucket ${res.status} listing files for ${workspace}/${repoSlug}`);
-  const data = await res.json();
-  return (data.values || []).map((v) => v.path);
+  const branch = requestedBranch || repoData.mainbranch?.name || 'main';
+  const ref = encodeURIComponent(branch);
+  let nextUrl = `${CLOUD_API}/repositories/${encodeURIComponent(workspace)}/${encodeURIComponent(repoSlug)}/src/${ref}/?pagelen=100&max_depth=3`;
+  const paths = [];
+  while (nextUrl) {
+    const res = await fetch(nextUrl, { headers: { Authorization: authHeader() } });
+    if (!res.ok) throw new Error(`Bitbucket ${res.status} listing files for ${workspace}/${repoSlug} at ${branch}`);
+    const data = await res.json();
+    paths.push(...(data.values || []).map((entry) => entry.path));
+    if (data.next) {
+      const next = new URL(data.next);
+      if (next.origin !== CLOUD_API) throw new Error('Bitbucket returned an unexpected pagination host');
+      nextUrl = next.toString();
+    } else nextUrl = null;
+  }
+  return paths;
 }
 
 async function cloudCommitFile(workspace, repoSlug, path, content, message, branch = 'main') {
@@ -125,11 +133,13 @@ async function serverValidateRepo(project, repo) {
   };
 }
 
-async function serverListFiles(project, repo) {
-  const res = await fetch(`${BASE}/rest/api/1.0/projects/${project}/repos/${repo}/files?limit=1000`, {
+async function serverListFiles(project, repo, branch) {
+  const params = new URLSearchParams({ limit: '1000' });
+  if (branch) params.set('at', `refs/heads/${branch}`);
+  const res = await fetch(`${BASE}/rest/api/1.0/projects/${project}/repos/${repo}/files?${params}`, {
     headers: { Authorization: authHeader() },
   });
-  if (!res.ok) throw new Error(`Bitbucket ${res.status} listing files for ${project}/${repo}`);
+  if (!res.ok) throw new Error(`Bitbucket ${res.status} listing files for ${project}/${repo}${branch ? ` at ${branch}` : ''}`);
   const data = await res.json();
   return data.values || [];
 }
@@ -152,8 +162,8 @@ async function liveValidateRepo(project, repo) {
   return isCloud ? cloudValidateRepo(project, repo) : serverValidateRepo(project, repo);
 }
 
-async function liveListFiles(project, repo) {
-  return isCloud ? cloudListFiles(project, repo) : serverListFiles(project, repo);
+async function liveListFiles(project, repo, branch) {
+  return isCloud ? cloudListFiles(project, repo, branch) : serverListFiles(project, repo, branch);
 }
 
 async function liveCommitFile(project, repo, path, content, message, branch) {
@@ -167,8 +177,8 @@ export async function validateRepo(project, repo) {
   return USE_MOCK ? mock.validateRepo(project, repo) : liveValidateRepo(project, repo);
 }
 
-export async function listFiles(project, repo) {
-  return USE_MOCK ? mock.listFiles(project, repo) : liveListFiles(project, repo);
+export async function listFiles(project, repo, branch) {
+  return USE_MOCK ? mock.listFiles(project, repo) : liveListFiles(project, repo, branch);
 }
 
 export async function commitFile(project, repo, path, content, message, branch = 'main') {

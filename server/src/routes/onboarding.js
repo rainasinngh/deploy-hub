@@ -164,6 +164,27 @@ async function resolveConfig(body) {
   };
 }
 
+async function validateRepositoryDeploymentFiles(cfg) {
+  if (jenkins.isSetupMock || bitbucket.isMock || cfg.deployMode !== 'dockerized') return;
+  const parsed = bitbucket.parseRepoUrl(cfg.repoUrl);
+  if (!parsed) throw badRequest('Could not parse the Bitbucket repository URL for Dockerized setup.');
+  const composeNames = new Set(['docker-compose.yml', 'docker-compose.yaml', 'compose.yml', 'compose.yaml']);
+  for (const environment of cfg.environments) {
+    const branch = environment.branch || undefined;
+    const files = await bitbucket.listFiles(parsed.project, parsed.repo, branch);
+    const rootFiles = new Set(files.map((file) => String(file)));
+    const composeFound = [...composeNames].some((file) => rootFiles.has(file));
+    const dockerfileFound = files.some((file) => String(file).split('/').pop() === 'Dockerfile');
+    const missing = [
+      ...(!dockerfileFound ? ['a Dockerfile (root or build-context directory)'] : []),
+      ...(!composeFound ? ['a root docker-compose.yml/.yaml or compose.yml/.yaml'] : []),
+    ];
+    if (missing.length) {
+      throw badRequest(`Bitbucket repo ${parsed.project}/${parsed.repo} branch ${branch || '(default)'} must include ${missing.join(' and ')} before Dockerized setup.`);
+    }
+  }
+}
+
 async function withVmNames(environments) {
   const vms = await store.listVms();
   const byId = new Map(vms.map((v) => [v.id, v]));
@@ -202,6 +223,7 @@ router.post(
   '/onboard/preview',
   asyncHandler(async (req, res) => {
     const cfg = await resolveConfig(req.body);
+    await validateRepositoryDeploymentFiles(cfg);
     const environments = await withVmNames(cfg.environments);
     const allEnvironments = cfg.operation === 'add-environment'
       ? await withVmNames([...cfg.existingEnvironments, ...cfg.environments])
@@ -378,17 +400,7 @@ router.post(
     if (!jenkins.isSetupMock && (!config.jenkins.deployHubUrl || !config.jenkins.callbackToken)) {
       throw unavailableError('Live setup requires DEPLOYHUB_PUBLIC_URL and DEPLOYHUB_CALLBACK_TOKEN so Jenkins can report progress.');
     }
-    if (!jenkins.isSetupMock && !bitbucket.isMock) {
-      const parsed = bitbucket.parseRepoUrl(cfg.repoUrl);
-      const files = parsed ? await bitbucket.listFiles(parsed.project, parsed.repo) : [];
-      const rootFiles = new Set(files.map((file) => String(file).split('/').pop()));
-      const missing = cfg.deployMode === 'dockerized'
-        ? ['Dockerfile', 'docker-compose.yml'].filter((file) => !rootFiles.has(file))
-        : [];
-      if (missing.length) {
-        throw badRequest(`The repository must include ${missing.join(' and ')} before setup, as required by the deployment SOP.`);
-      }
-    }
+    await validateRepositoryDeploymentFiles(cfg);
     const safeCfg = {
       ...cfg,
       environments: cfg.environments.map(({ appEnvContent, dockerEnvContent, ...environment }) => environment),
