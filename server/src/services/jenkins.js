@@ -30,6 +30,30 @@ async function crumb(target) {
   }
 }
 
+export async function createSetupSecretFile(id, fileName, contents, description) {
+  if (isSetupMock) return { id };
+  if (!/^[A-Za-z0-9_.-]{1,128}$/.test(id)) throw new Error('Invalid generated Jenkins credential id');
+  if (!['.env', '.docker.env'].includes(fileName)) throw new Error('Unsupported environment credential file name');
+  const secretBytes = Buffer.from(String(contents), 'utf8').toString('base64');
+  const escapeXml = (value) => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  const xml = `<org.jenkinsci.plugins.plaincredentials.impl.FileCredentialsImpl plugin="plain-credentials"><scope>GLOBAL</scope><id>${escapeXml(id)}</id><description>${escapeXml(description)}</description><fileName>${escapeXml(fileName)}</fileName><secretBytes>{${secretBytes}}</secretBytes></org.jenkinsci.plugins.plaincredentials.impl.FileCredentialsImpl>`;
+  const headers = { Authorization: authHeader(setup), 'Content-Type': 'application/xml', ...(await crumb(setup)) };
+  const response = await fetch(`${setup.url.replace(/\/+$/, '')}/credentials/store/system/domain/_/createCredentials`, {
+    method: 'POST', headers, body: xml,
+  });
+  if (!response.ok || response.redirected) throw new Error(`Setup Jenkins ${response.status} creating a temporary ${fileName} credential`);
+  return { id };
+}
+
+export async function deleteSetupCredential(id) {
+  if (isSetupMock || !/^[A-Za-z0-9_.-]{1,128}$/.test(id)) return;
+  const headers = { Authorization: authHeader(setup), ...(await crumb(setup)) };
+  const response = await fetch(`${setup.url.replace(/\/+$/, '')}/credentials/store/system/domain/_/credential/${encodeURIComponent(id)}/doDelete`, {
+    method: 'POST', headers,
+  });
+  if ((!response.ok && response.status !== 404) || response.redirected) throw new Error(`Setup Jenkins ${response.status} deleting a temporary credential`);
+}
+
 async function liveGetBuild(jobName) {
   const res = await fetch(jobUrl(delivery, jobName, '/lastBuild/api/json'), {
     headers: { Authorization: authHeader(delivery) },

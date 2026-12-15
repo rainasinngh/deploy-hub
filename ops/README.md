@@ -30,10 +30,13 @@ workspace file and invoke the playbook with `-e @<file>`. Do not add project
 `var.yml` files, inventories containing real hosts, credentials, or generated
 request JSON to Git.
 
-Secret application environment files belong in Jenkins Secret file
-credentials. VM SSH access belongs in Jenkins credentials and the VM inventory
-maintained there. The local inventories and old variable files from the
-original checkout were deliberately not copied.
+Application environment variables are entered in the DeployHub onboarding
+wizard for each environment. DeployHub creates temporary Jenkins Secret file
+credentials for the `.env` and `.docker.env` values during setup; the raw values
+are not stored in the DeployHub database or passed as Jenkins build parameters.
+VM SSH access belongs in Jenkins credentials and the VM inventory maintained
+there. The local inventories and old variable files from the original checkout
+were deliberately not copied.
 
 See [the Jenkins setup guide](jenkins/README.md) and [the integration
 workflow](../docs/integration-workflow.md) for bootstrap steps, request payload,

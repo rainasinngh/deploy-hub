@@ -3,7 +3,7 @@ server {
     server_name {{ domain | default(project_name ~ '-' ~ ENV ~ '.com', true) }};
 
     location / {
-        proxy_pass http://127.0.0.1:8080;
+        proxy_pass http://127.0.0.1:{{ WEB_PORT }};
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
     }

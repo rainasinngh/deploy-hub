@@ -1,7 +1,7 @@
 
- 
+
 #==============================================================================#
-#                          php-setup                                           #                         
+#                          php-setup                                           #
 #==============================================================================#
 
 - name: php setup
@@ -71,23 +71,15 @@
       when: composer_file.stat.exists
 
 
-    - name: Copy .env.example to .env
-      command: cp /var/www/html/{{ENV}}/{{project_name}}/.env.example /var/www/html/{{ENV}}/{{project_name}}/.env
+    - name: Require onboarding-provided application environment
+      ansible.builtin.stat:
+        path: /var/www/html/{{ ENV }}/{{ project_name }}/.env
+      register: php_env_file
 
-
-    - name: Update .env database settings 
-      lineinfile:
-        path: "/var/www/html/{{ ENV }}/{{ project_name }}/.env"
-        regexp: "^{{ item.key }}="
-        line: "{{ item.key }}={{ item.value }}"
-      loop:
-        - { key: 'DB_CONNECTION', value: 'mysql' }
-        - { key: 'DB_HOST', value: '127.0.0.1' }
-        - { key: 'DB_PORT', value: '3306' }
-        - { key: 'DB_DATABASE', value: '{{ db_name }}' }
-        - { key: 'DB_USERNAME', value: '{{ db_user }}' }
-        - { key: 'DB_PASSWORD', value: '{{ db_pass }}' }
-      become: yes  
+    - name: Fail when application environment was not provided
+      ansible.builtin.assert:
+        that: php_env_file.stat.exists
+        fail_msg: "Enter the Laravel application .env values during DeployHub onboarding."
 
     - name: Configure PHP-FPM socket
       lineinfile:
@@ -101,7 +93,7 @@
         dest: /etc/nginx/sites-available/{{project_name}}.com.conf
 
     - name: Create symlink to enable site
-      file: 
+      file:
         src: /etc/nginx/sites-available/{{project_name}}.com.conf
         dest: /etc/nginx/sites-enabled/{{project_name}}.com.conf
         state: link
@@ -125,15 +117,15 @@
 
 
     - name: Start and enable PHP-FPM
-      service: 
+      service:
         name: "php{{php_version}}-fpm"
         state: restarted
         enabled: yes
 
     - name: Restart nginx
-      service: 
+      service:
         name: nginx
         state: restarted
         enabled: yes
 
- 
+

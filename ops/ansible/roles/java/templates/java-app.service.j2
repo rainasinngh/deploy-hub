@@ -4,8 +4,8 @@ After=network.target
 
 [Service]
 User={{ username }}
-WorkingDirectory=/var/www/html/{{ ENV }}/{{ project_name }}/advicefit-web
-ExecStart=/usr/bin/java -jar /var/www/html/{{ ENV }}/{{ project_name }}/advicefit-web/target/advicefit-web.jar
+WorkingDirectory=/var/www/html/{{ ENV }}/{{ project_name }}/{{ project_subdir }}
+ExecStart=/usr/bin/java -jar /opt/{{ project_name }}/app.jar
 SuccessExitStatus=143
 Restart=on-failure
 RestartSec=5

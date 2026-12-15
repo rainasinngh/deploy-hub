@@ -11,7 +11,7 @@ export function branchForEnv(env) {
   return BRANCH_BY_ENV[env] || 'main';
 }
 
-export function generateProjectYml({ name, stack, repoUrl, environments }) {
+export function generateProjectYml({ name, stack, repoUrl, deployMode = 'dockerized', environments }) {
   const slug = slugify(name);
   const envKey = (env) => env.toLowerCase().replace('-', '_');
   const quote = (value) => JSON.stringify(String(value ?? ''));
@@ -34,11 +34,12 @@ workspaces:
 ${workspaces}
 
 deploy:
+  mode: ${quote(deployMode)}
   env_file: .docker.env
 
 repository: ${quote(repoUrl)}
 environments:
-${environments.map((e) => `  ${envKey(e.name)}:\n    branch: ${quote(e.branch || branchForEnv(e.name))}\n    domain: ${quote(e.domain || '')}\n    vm: ${quote(e.vmName || e.vmId)}\n    vm_setup: ${quote(e.vmSetup || 'existing')}`).join('\n')}
+${environments.map((e) => `  ${envKey(e.name)}:\n    branch: ${quote(e.branch || branchForEnv(e.name))}\n    domain: ${quote(e.domain || '')}\n    vm: ${quote(e.vmName || e.vmId)}\n    vm_setup: ${quote(e.vmSetup || 'existing')}${e.webPort ? `\n    web_port: ${Number(e.webPort)}` : ''}${e.phpPort ? `\n    php_port: ${Number(e.phpPort)}` : ''}${e.javaVersion ? `\n    java_version: ${quote(e.javaVersion)}` : ''}${e.buildProfile ? `\n    build_profile: ${quote(e.buildProfile)}` : ''}${e.projectSubdir ? `\n    project_subdir: ${quote(e.projectSubdir)}` : ''}${e.phpVersion ? `\n    php_version: ${quote(e.phpVersion)}` : ''}`).join('\n')}
 `;
 }
 

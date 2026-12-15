@@ -19,7 +19,7 @@ bootstrap, Setup Jenkins runs `setup-trigger` and Delivery Jenkins runs
 
 Install these plugins on the indicated controllers:
 
-- Both: Pipeline, Git, Job DSL, Credentials Binding, HTTP Request.
+- Both: Pipeline, Git, Job DSL, Credentials Binding, HTTP Request, Plain Credentials.
 - Delivery Jenkins: Folders and Pipeline: Job (usually installed with the Pipeline bundle).
 - Setup Jenkins' `deployhub-ansible` agent: Ansible CLI, Python, Git, and SSH client.
 - Delivery VM agents: the deployment tools required by `devops-psl`, including Docker Compose and `sudo` access for the deploy user.
@@ -31,9 +31,10 @@ Configure these Jenkins credentials:
 | `deployhub-repo` (or chosen ID) | Username with password or SSH key | Both | Checkout this DeployHub repository from the seed-created jobs. Pass the chosen ID to the seed DSL as `DEPLOYHUB_REPO_CREDENTIAL_ID`. |
 | Same ID as `BITBUCKET_JENKINS_CREDENTIAL_ID` | Username with password | Both | Read application repositories; Setup Jenkins also pushes the generated pipeline files to their selected branches. The account needs repository write access for that step. |
 | `deployhub-callback-token` | Secret text | Setup Jenkins | Must match `DEPLOYHUB_CALLBACK_TOKEN` in the API environment. |
+| `deployhub-setup-controller` | Username with password (password is a Jenkins API token) | Setup Jenkins | User with permission to delete the temporary environment file credentials after setup. |
 | `deployhub-delivery-controller` | Username with password | Setup Jenkins | Delivery Jenkins API access for agent checks, seed job, and build triggers. |
 | `deployhub-vm-credential-map` | Secret file containing JSON | Setup Jenkins | Maps DeployHub VM IDs to Jenkins SSH credential IDs. Each mapped credential must be an SSH Username with private key. |
-| Per environment credential IDs | Secret file | Setup Jenkins | Application `.env` and `.docker.env` files referenced in onboarding. |
+| Per environment variable files | Created by DeployHub | Setup Jenkins | Onboarding creates request-scoped `.env` and `.docker.env` Secret file credentials and the Setup pipeline deletes them in its `post` cleanup. |
 
 The VM map file contains credential **IDs**, never private key contents. Its
 shape is:
@@ -69,10 +70,16 @@ creates the pipeline jobs from `setup-trigger.Jenkinsfile` and
 removed.
 
 Set the DeployHub API environment values so the API can trigger Setup Jenkins
-and so Setup Jenkins can reach both the API and Delivery Jenkins. When the
-services run in separate Docker containers, use routable service names (or
-`host.docker.internal` for a host-run Jenkins); `localhost` inside a container
-points back to that same container.
+and so Setup Jenkins can reach both the API and Delivery Jenkins. For one
+host-run Jenkins used as both controllers, the Compose API can use
+`JENKINS_URL=http://host.docker.internal:8080`, while Setup Jenkins should have
+the global environment variable `DEPLOYHUB_DELIVERY_JENKINS_URL=http://localhost:8080`.
+The pipeline URL override is needed because the API container and Jenkins host
+resolve the same machine differently. `DEPLOYHUB_PUBLIC_URL` must be reachable
+from the Setup pipeline agent; `http://localhost:5173` works only when that
+agent runs on the same host. If Jenkins runs in Docker, use a hostname reachable
+from that container (for example `host.docker.internal`); `localhost` inside a
+container points back to that container.
 
 ## Runtime flow
 
@@ -80,9 +87,9 @@ points back to that same container.
 2. Setup Jenkins checks out each selected application branch with the Bitbucket
    Jenkins credential, writes `.jenkins/project.yml` and `Jenkinsfile`, and
    commits those generated files back to that branch.
-3. Ansible copies that authenticated checkout to the target VM, installs the
-   Jenkins Secret files, configures users, dependencies, Docker, Nginx, and the
-   selected stack.
+3. Ansible copies that authenticated checkout to the target VM and installs
+   any supplied environment files. Dockerized mode uses Docker Compose; flat
+   mode installs the stack runtime on the VM. Both paths configure Nginx.
 4. For a new VM, Setup Jenkins pauses for the operator to register its SSH
    agent in Delivery Jenkins. It then waits until the selected agent label is
    online.
@@ -98,12 +105,25 @@ points back to that same container.
 
 The local `devops-psl/vars/deployStrategy.groovy` has been changed to sync the
 authenticated Jenkins checkout into the persistent app directory instead of
-running `git fetch` on the VM. Review and publish that shared-library change
-before Delivery Jenkins uses the new flow. It requires `rsync` and `sudo` on
-the VM agent; the Ansible common dependencies now install `rsync`. The sync
-preserves `.env` and `.docker.env` and intentionally does not delete other
-files in the persistent app directory.
+running `git fetch` on the VM, and to dispatch Dockerized versus flat deploys.
+Review and publish that shared-library change before Delivery Jenkins uses the
+new flow. It requires `rsync` and `sudo` on the VM agent; the Ansible common
+dependencies now install `rsync`. The sync preserves `.env` and `.docker.env`
+and intentionally does not delete other files in the persistent app directory.
+
+Developers enter app `.env` and Docker Compose `.docker.env` values in the
+onboarding wizard. DeployHub creates temporary global Jenkins Secret file
+credentials while handling the confirm request, and Setup Jenkins binds those
+files while Ansible installs them on the VM with owner-only permissions. The
+raw values are excluded from the saved onboarding record and Jenkins build
+parameters; only generated credential IDs are passed to the setup pipeline.
+The DeployHub Jenkins account therefore needs permission to create credentials,
+and `deployhub-setup-controller` must be an API token for a Setup Jenkins account
+allowed to delete those credentials in the pipeline's `post` cleanup. Use HTTPS
+for credential creation outside a trusted local development network.
 
 The application stack `docker` is intentionally rejected by the live setup
-pipeline because this Ansible tree has no generic Docker role. Choose a
-language stack or add and review that role first.
+pipeline because this Ansible tree has no generic Docker role. Flat WordPress
+is also rejected until its database provisioning inputs and tasks are aligned.
+Choose Dockerized WordPress or add and review those roles first. Flat Node.js
+expects an `npm start` script; flat Java expects a Maven-built runnable JAR.

@@ -75,6 +75,27 @@ def waitForBuild(String buildUrl) {
     error("Timed out waiting for Delivery Jenkins build at ${buildUrl}.")
 }
 
+def cleanupTemporaryCredentials(String requestJson) {
+    if (!requestJson?.trim()) return
+    def request = new JsonSlurperClassic().parseText(requestJson)
+    def prefix = "deployhub-${request.requestId?.toString()?.take(8)}-"
+    def ids = request.temporaryCredentialIds ?: []
+    ids.findAll { it?.toString()?.startsWith(prefix) && (it.toString() ==~ /[A-Za-z0-9_.-]{1,128}/) }.each { credentialId ->
+        try {
+            httpRequest(
+                httpMode: 'POST',
+                url: "${env.JENKINS_URL.replaceAll('/+$', '')}/credentials/store/system/domain/_/credential/${credentialId}/doDelete",
+                authentication: env.DEPLOYHUB_SETUP_CREDENTIALS_CREDENTIAL_ID ?: 'deployhub-setup-controller',
+                useCrumb: true,
+                validResponseCodes: '200:399',
+                quiet: true
+            )
+        } catch (Exception cleanupError) {
+            echo "Could not delete temporary Jenkins credential ${credentialId}; remove it from Manage Jenkins > Credentials."
+        }
+    }
+}
+
 def waitForAgent(String deliveryBase, String agentLabel) {
     def url = "${deliveryBase.replaceAll('/+$', '')}/computer/api/json?tree=computer[displayName,offline,temporarilyOffline,assignedLabels[name]]"
     def deadline = System.currentTimeMillis() + agentWaitMinutes() * 60 * 1000
@@ -222,7 +243,8 @@ pipeline {
                         error('DeployHub request id and REQUEST_JSON are required.')
                     }
                     if (!params.BITBUCKET_CREDENTIAL_ID?.trim()) error('BITBUCKET_CREDENTIAL_ID is required for private Bitbucket repositories.')
-                    if (!params.DELIVERY_JENKINS_URL?.trim()) error('DELIVERY_JENKINS_URL is required.')
+                    def deliveryUrl = env.DEPLOYHUB_DELIVERY_JENKINS_URL?.trim() ?: params.DELIVERY_JENKINS_URL?.trim()
+                    if (!deliveryUrl) error('Set DELIVERY_JENKINS_URL in DeployHub or DEPLOYHUB_DELIVERY_JENKINS_URL in Setup Jenkins.')
                     if (!(params.BITBUCKET_CREDENTIAL_ID ==~ /[A-Za-z0-9_.-]{1,128}/)) error('BITBUCKET_CREDENTIAL_ID contains unsupported characters.')
 
                     def request = new JsonSlurperClassic().parseText(params.REQUEST_JSON)
@@ -237,7 +259,7 @@ pipeline {
                     def vmCredentialMap = new JsonSlurperClassic().parseText(vmMapText)
                     env.DEPLOYHUB_REQUEST_ID = params.DEPLOYHUB_REQUEST_ID
                     env.DEPLOYHUB_FOLDER = slug(request.project.name.toString())
-                    env.DEPLOYHUB_DELIVERY_BASE = params.DELIVERY_JENKINS_URL.replaceAll('/+$', '')
+                    env.DEPLOYHUB_DELIVERY_BASE = deliveryUrl.replaceAll('/+$', '')
                     currentBuild.description = "${request.project.name} · ${request.environments.collect { it.name }.join(', ')}"
                     reportStep(params.DEPLOYHUB_REQUEST_ID, 'repo', 'running', 'Publishing generated Jenkins configuration to application branches.')
 
@@ -346,6 +368,11 @@ pipeline {
                         echo 'Could not send failure status to DeployHub. Check the callback credential and API URL.'
                     }
                 }
+            }
+        }
+        always {
+            script {
+                cleanupTemporaryCredentials(params.REQUEST_JSON)
             }
         }
     }

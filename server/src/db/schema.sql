@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS projects (
   id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   name               TEXT NOT NULL,
   stack              TEXT NOT NULL,
+  deploy_mode        TEXT NOT NULL DEFAULT 'dockerized',
   repo_url           TEXT NOT NULL,
   bitbucket_project  TEXT,
   bitbucket_repo     TEXT,
@@ -23,6 +24,8 @@ CREATE TABLE IF NOT EXISTS projects (
   last_deployed_by   TEXT,
   last_deployed_at   TIMESTAMPTZ
 );
+
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS deploy_mode TEXT NOT NULL DEFAULT 'dockerized';
 
 CREATE TABLE IF NOT EXISTS environments (
   id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),

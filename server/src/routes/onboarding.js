@@ -58,14 +58,16 @@ router.post(
 );
 
 function validateConfig(body) {
-  const { name, repoUrl, stack, environments, operation = 'new-project', projectId } = body || {};
+  const { name, repoUrl, stack, environments, operation = 'new-project', projectId, deployMode = 'dockerized' } = body || {};
   if (!['new-project', 'add-environment'].includes(operation)) throw badRequest('operation must be new-project or add-environment');
+  if (!['dockerized', 'flat'].includes(deployMode)) throw badRequest('deployMode must be dockerized or flat');
   if (!name || !name.trim()) throw badRequest('App name is required');
   if (!repoUrl || !repoUrl.trim()) throw badRequest('Repository URL is required');
   if (!STACK_OPTIONS.includes(stack)) throw badRequest(`stack must be one of: ${STACK_OPTIONS.join(', ')}`);
   if (!Array.isArray(environments) || environments.length === 0) {
     throw badRequest('Select at least one environment');
   }
+  let totalEnvironmentBytes = 0;
   const seenEnvironments = new Set();
   for (const e of environments) {
     if (seenEnvironments.has(e.name)) throw badRequest(`Environment "${e.name}" was selected more than once`);
@@ -75,11 +77,14 @@ function validateConfig(body) {
     if (!String(e.branch || '').trim()) throw badRequest(`Enter a deployment branch for the ${e.name} environment`);
     const appEnvCredentialId = String(e.appEnvCredentialId || e.secretsCredentialId || '').trim();
     const dockerEnvCredentialId = String(e.dockerEnvCredentialId || '').trim();
-    if (stack === 'php-laravel' && (!appEnvCredentialId || !dockerEnvCredentialId)) {
-      throw badRequest(`PHP / Laravel requires Jenkins Secret file credential IDs for both .env and .docker.env in ${e.name}`);
+    const appEnvContent = String(e.appEnvContent || '');
+    const dockerEnvContent = String(e.dockerEnvContent || '');
+    totalEnvironmentBytes += Buffer.byteLength(appEnvContent, 'utf8') + Buffer.byteLength(dockerEnvContent, 'utf8');
+    if (appEnvContent.length > 65536 || dockerEnvContent.length > 65536) {
+      throw badRequest(`Environment file contents for ${e.name} must be no larger than 64 KB each`);
     }
-    if (stack === 'java' && !dockerEnvCredentialId) {
-      throw badRequest(`Java requires a Jenkins Secret file credential ID for .docker.env in ${e.name}`);
+    if (appEnvContent.includes('\0') || dockerEnvContent.includes('\0')) {
+      throw badRequest(`Environment files for ${e.name} cannot contain null characters`);
     }
     if (!['new', 'existing'].includes(e.vmSetup)) {
       throw badRequest(`vmSetup for ${e.name} must be 'new' or 'existing'`);
@@ -99,10 +104,14 @@ function validateConfig(body) {
       throw badRequest(`Invalid Jenkins agent label for ${e.name}`);
     }
   }
+  if (totalEnvironmentBytes > 256 * 1024) {
+    throw badRequest('Environment files must total no more than 256 KB across selected environments');
+  }
   return {
     name: name.trim(),
     repoUrl: repoUrl.trim(),
     stack,
+    deployMode,
     operation,
     projectId: projectId || null,
     environments: environments.map((e) => ({
@@ -112,6 +121,8 @@ function validateConfig(body) {
       domain: (e.domain || '').trim(),
       appEnvCredentialId: (e.appEnvCredentialId || e.secretsCredentialId || '').trim(),
       dockerEnvCredentialId: (e.dockerEnvCredentialId || '').trim(),
+      appEnvContent: String(e.appEnvContent || ''),
+      dockerEnvContent: String(e.dockerEnvContent || ''),
       agentLabel: (e.agentLabel || '').trim(),
       webPort: e.webPort ? Number(e.webPort) : null,
       phpPort: e.phpPort ? Number(e.phpPort) : null,
@@ -123,6 +134,9 @@ async function resolveConfig(body) {
   const cfg = validateConfig(body);
   if (!jenkins.isSetupMock && cfg.stack === 'docker') {
     throw badRequest('Generic Docker setup is not supported by the current Ansible roles. Select the application language stack or add a generic Docker role to the ops repo.');
+  }
+  if (cfg.deployMode === 'flat' && cfg.stack === 'wordpress') {
+    throw badRequest('Flat WordPress setup needs database provisioning details not collected by this wizard yet. Choose Dockerized setup for WordPress.');
   }
   if (!ANSIBLE_STACK[cfg.stack]) {
     throw badRequest(`Stack "${cfg.stack}" has no matching Ansible project role.`);
@@ -143,6 +157,7 @@ async function resolveConfig(body) {
     name: project.name,
     repoUrl: project.repoUrl,
     stack: project.stack,
+    deployMode: project.deployMode || cfg.deployMode,
     existingEnvironments: project.environments,
   };
 }
@@ -161,7 +176,7 @@ function ansibleVarsFor(cfg, env) {
   return {
     server_state: env.vmSetup,
     project_type: ANSIBLE_STACK[cfg.stack],
-    dockerize: 'y',
+    dockerize: cfg.deployMode === 'flat' ? 'n' : 'y',
     username: projectName,
     groupname: projectName,
     repo: cfg.repoUrl,
@@ -171,6 +186,12 @@ function ansibleVarsFor(cfg, env) {
     domain: env.domain || '',
     ...(cfg.stack === 'nodejs' || cfg.stack === 'java' ? { WEB_PORT: env.webPort } : {}),
     ...(cfg.stack === 'php-laravel' ? { PHP_PORT: env.phpPort } : {}),
+    ...(cfg.stack === 'java' && cfg.deployMode === 'flat' ? {
+      java_version: env.javaVersion || '21',
+      buildProfile: env.buildProfile || 'prod',
+      project_subdir: env.projectSubdir || '.',
+    } : {}),
+    ...(cfg.stack === 'php-laravel' && cfg.deployMode === 'flat' ? { php_version: env.phpVersion || '8.2' } : {}),
   };
 }
 
@@ -227,6 +248,7 @@ async function registerCompletedProject(id, cfg) {
   const project = await store.createProject({
     name: cfg.name,
     stack: cfg.stack,
+    deployMode: cfg.deployMode,
     repoUrl: cfg.repoUrl,
     bitbucketProject: parsed?.project,
     bitbucketRepo: parsed?.repo,
@@ -243,8 +265,9 @@ async function registerCompletedProject(id, cfg) {
 // In mock mode, walk the real workflow stages so the demo stays usable.
 // Live mode waits for setup-trigger Jenkins to post authenticated updates.
 async function processOnboarding(id, cfg) {
+  const createdCredentialIds = [];
   try {
-    const environments = await withVmNames(cfg.environments);
+    let environments = await withVmNames(cfg.environments);
     if (jenkins.isSetupMock) {
       for (const key of ['vm', 'agent', 'repo', 'pipeline', 'deploy', 'verify']) {
         await setStep(id, key, { status: 'running' });
@@ -257,11 +280,36 @@ async function processOnboarding(id, cfg) {
       return;
     }
 
+    const configuredEnvironments = [];
+    for (const environment of environments) {
+      const envKey = environment.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      const credentialPrefix = `deployhub-${id.slice(0, 8)}-${envKey}`;
+      const appEnvCredentialId = environment.appEnvContent
+        ? `${credentialPrefix}-app-env`
+        : environment.appEnvCredentialId;
+      const dockerEnvCredentialId = environment.dockerEnvContent
+        ? `${credentialPrefix}-docker-env`
+        : environment.dockerEnvCredentialId;
+      if (environment.appEnvContent) {
+        await jenkins.createSetupSecretFile(appEnvCredentialId, '.env', environment.appEnvContent, `Temporary DeployHub ${cfg.name} ${environment.name} application environment`);
+        createdCredentialIds.push(appEnvCredentialId);
+      }
+      if (environment.dockerEnvContent) {
+        await jenkins.createSetupSecretFile(dockerEnvCredentialId, '.docker.env', environment.dockerEnvContent, `Temporary DeployHub ${cfg.name} ${environment.name} Docker environment`);
+        createdCredentialIds.push(dockerEnvCredentialId);
+      }
+      configuredEnvironments.push({ ...environment, appEnvCredentialId, dockerEnvCredentialId });
+    }
+    environments = configuredEnvironments;
+    // Secret values are not included in REQUEST_JSON or the onboarding record.
+    environments = environments.map(({ appEnvContent, dockerEnvContent, ...environment }) => environment);
+    const runtimeCfg = { ...cfg, environments };
+
     const vmMap = new Map((await store.listVms()).map((v) => [v.id, v]));
     const requestPayload = {
       requestId: id,
-      operation: cfg.operation,
-      project: { id: cfg.projectId, name: cfg.name, stack: cfg.stack, repoUrl: cfg.repoUrl, containerized: true },
+      operation: runtimeCfg.operation,
+      project: { id: runtimeCfg.projectId, name: runtimeCfg.name, stack: runtimeCfg.stack, repoUrl: runtimeCfg.repoUrl, containerized: runtimeCfg.deployMode === 'dockerized', deployMode: runtimeCfg.deployMode },
       environments: environments.map((e) => ({
         name: e.name,
         vmId: e.vmId,
@@ -272,24 +320,24 @@ async function processOnboarding(id, cfg) {
         domain: e.domain || undefined,
         appEnvCredentialId: e.appEnvCredentialId || undefined,
         dockerEnvCredentialId: e.dockerEnvCredentialId || undefined,
-        ansibleVars: ansibleVarsFor(cfg, e),
+        ansibleVars: ansibleVarsFor(runtimeCfg, e),
       })),
       generatedFiles: {
-        '.jenkins/project.yml': generateProjectYml({ ...cfg, environments: cfg.operation === 'add-environment'
-          ? await withVmNames([...cfg.existingEnvironments, ...cfg.environments])
+        '.jenkins/project.yml': generateProjectYml({ ...runtimeCfg, environments: runtimeCfg.operation === 'add-environment'
+          ? await withVmNames([...runtimeCfg.existingEnvironments, ...runtimeCfg.environments])
           : environments }),
-        Jenkinsfile: generateJenkinsfile({ ...cfg, environments: cfg.operation === 'add-environment'
-          ? await withVmNames([...cfg.existingEnvironments, ...cfg.environments])
+        Jenkinsfile: generateJenkinsfile({ ...runtimeCfg, environments: runtimeCfg.operation === 'add-environment'
+          ? await withVmNames([...runtimeCfg.existingEnvironments, ...runtimeCfg.environments])
           : environments }),
       },
+      temporaryCredentialIds: createdCredentialIds,
     };
     await setStep(id, 'vm', { status: 'running' });
     const triggered = await jenkins.triggerSetup(config.jenkins.setup.job, {
       DEPLOYHUB_REQUEST_ID: id,
       OPERATION: requestPayload.operation,
-      PROJECT_NAME: cfg.name,
-      STACK: cfg.stack,
-      REPOSITORY_URL: cfg.repoUrl,
+      PROJECT_NAME: runtimeCfg.name,
+      STACK: runtimeCfg.stack,
       BITBUCKET_CREDENTIAL_ID: config.bitbucket.jenkinsCredentialId,
       DEPLOYHUB_BASE_URL: config.jenkins.deployHubUrl,
       DELIVERY_JENKINS_URL: config.jenkins.delivery.url,
@@ -297,6 +345,7 @@ async function processOnboarding(id, cfg) {
     }, { by: 'you' });
     await store.updateOnboarding(id, { setupQueueUrl: triggered.queueUrl || null });
   } catch (err) {
+    await Promise.allSettled(createdCredentialIds.map((credentialId) => jenkins.deleteSetupCredential(credentialId)));
     const rec = await store.getOnboarding(id);
     if (rec) {
       const steps = rec.steps.map((s) => (s.status === 'running' ? { ...s, status: 'failed', error: err.message } : s));
@@ -310,6 +359,17 @@ router.post(
   '/onboard/confirm',
   asyncHandler(async (req, res) => {
     const cfg = await resolveConfig(req.body);
+    for (const environment of cfg.environments) {
+      if (cfg.stack === 'php-laravel' && !environment.appEnvContent && !environment.appEnvCredentialId) {
+        throw badRequest(`Enter the application .env values for ${environment.name}`);
+      }
+      if (cfg.deployMode === 'dockerized' && cfg.stack === 'php-laravel' && !environment.dockerEnvContent && !environment.dockerEnvCredentialId) {
+        throw badRequest(`Enter the Docker Compose environment values for ${environment.name}`);
+      }
+      if (cfg.deployMode === 'dockerized' && cfg.stack === 'java' && !environment.dockerEnvContent && !environment.dockerEnvCredentialId) {
+        throw badRequest(`Enter the Docker Compose environment values for ${environment.name}`);
+      }
+    }
     if (!jenkins.isSetupMock && !config.jenkins.delivery.url) {
       throw unavailableError('Live setup requires DELIVERY_JENKINS_URL (or JENKINS_URL) so Setup Jenkins can configure and trigger application jobs.');
     }
@@ -323,17 +383,24 @@ router.post(
       const parsed = bitbucket.parseRepoUrl(cfg.repoUrl);
       const files = parsed ? await bitbucket.listFiles(parsed.project, parsed.repo) : [];
       const rootFiles = new Set(files.map((file) => String(file).split('/').pop()));
-      const missing = ['Dockerfile', 'docker-compose.yml'].filter((file) => !rootFiles.has(file));
+      const missing = cfg.deployMode === 'dockerized'
+        ? ['Dockerfile', 'docker-compose.yml'].filter((file) => !rootFiles.has(file))
+        : [];
       if (missing.length) {
         throw badRequest(`The repository must include ${missing.join(' and ')} before setup, as required by the deployment SOP.`);
       }
     }
+    const safeCfg = {
+      ...cfg,
+      environments: cfg.environments.map(({ appEnvContent, dockerEnvContent, ...environment }) => environment),
+    };
     const rec = await store.createOnboarding({
       name: cfg.name,
       repoUrl: cfg.repoUrl,
       stack: cfg.stack,
-      environments: cfg.environments,
-      config: cfg,
+      deployMode: cfg.deployMode,
+      environments: safeCfg.environments,
+      config: safeCfg,
       status: 'running',
       steps: initialSteps(),
     });

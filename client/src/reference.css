@@ -228,7 +228,10 @@ a { color: inherit; }
 .rail-note { border-color: var(--line); border-radius: 6px; color: var(--text-soft); background: var(--panel-raised); }
 .choice { border-radius: 7px; }
 .choice.selected { border-color: var(--accent); background: color-mix(in srgb,var(--accent) 5%,var(--panel)); }
+.choice.disabled { opacity: .58; cursor: not-allowed; }
 .input, .select, textarea.input { min-height: 40px; border-color: var(--line-strong); border-radius: 6px; color: var(--text); background: var(--panel); }
+.env-editor { width: 100%; min-height: 150px; padding: 12px; resize: vertical; font: 11px/1.65 var(--mono); white-space: pre; tab-size: 2; }
+.deploy-mode-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
 .input:focus, .select:focus, textarea.input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb,var(--accent) 12%,transparent); }
 .label { color: var(--text); font-size: 11px; font-weight: 600; }
 .hint { color: var(--text-muted); font-size: 10px; line-height: 1.55; }
@@ -371,6 +374,7 @@ a { color: inherit; }
   .journey-copy em { grid-column: 2; grid-row: 1 / span 2; }
   .journey-connector { display: none; }
   .onboarding-layout, .provision-workspace { grid-template-columns: 1fr; }
+  .deploy-mode-grid { grid-template-columns: 1fr; }
   .onboard-rail { position: static; }
 }
 @media (max-width: 600px) {

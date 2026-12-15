@@ -101,12 +101,9 @@
       ansible.builtin.assert:
         that:
           - php_version is defined
-          - db_name is defined
-          - db_user is defined
-          - db_pass is defined
         fail_msg: >-
-          Non-containerized PHP requires php_version and database credentials
-          from Jenkins credentials as protected Ansible extra vars.
+          Non-containerized PHP requires a php_version. Database configuration
+          is supplied by the application's protected .env file.
       when: project_type == 'php' and dockerize == 'n'
 
     - name: Validate WordPress host database settings
@@ -147,11 +144,6 @@
       include_role:
         name: docker-setup
       when: server_state == 'new' and dockerize == "y"
-
-    - name: Setup host database for non-containerized deployments
-      include_role:
-        name: database-setup
-      when: server_state == 'new' and dockerize == 'n' and project_type in ['php', 'wordpress']
 
     # ==========================================================
     # STAGES THAT RUN FOR BOTH NEW AND EXISTING VMs

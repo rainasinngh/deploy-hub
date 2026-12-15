@@ -2,7 +2,7 @@ server {
     listen 80;
     server_name {{ domain | default(project_name ~ '-' ~ ENV ~ '.com', true) }};
 
-    root /var/www/html/{{ PROJECT_DIR }}/public;
+    root /var/www/html/{{ ENV }}/{{ project_name }}/public;
     index index.php index.html;
 
     access_log /var/log/nginx/{{ project_name }}_access.log;

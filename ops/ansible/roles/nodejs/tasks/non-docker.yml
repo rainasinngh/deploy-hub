@@ -28,6 +28,28 @@
   become_user: "{{ username }}"
   command: pm2 startup systemd -u {{ username }} --hp /home/{{ username }}
 
+- name: Check whether the application is already registered in PM2
+  become: yes
+  become_user: "{{ username }}"
+  command: "pm2 describe {{ project_name }}"
+  register: node_pm2_app
+  changed_when: false
+  failed_when: false
+
+- name: Start the Node.js application through its npm start script
+  become: yes
+  become_user: "{{ username }}"
+  command: "pm2 start npm --name {{ project_name }} -- start"
+  args:
+    chdir: /var/www/html/{{ ENV }}/{{ project_name }}
+  when: node_pm2_app.rc != 0
+
+- name: Reload the Node.js application through its npm start script
+  become: yes
+  become_user: "{{ username }}"
+  command: "pm2 reload {{ project_name }}"
+  when: node_pm2_app.rc == 0
+
 - name: Add nginx site using template
   ansible.builtin.template:
     src: nodejs-nginx.conf.j2

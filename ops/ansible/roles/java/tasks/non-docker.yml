@@ -30,6 +30,36 @@
       ansible.builtin.command: mvn clean install {{ maven_test_flag }} -P{{ buildProfile }}
       args:
         chdir: /var/www/html/{{ ENV }}/{{ project_name }}/{{ project_subdir }}
+
+    - name: Find built Java application archive
+      ansible.builtin.find:
+        paths: /var/www/html/{{ ENV }}/{{ project_name }}/{{ project_subdir }}/target
+        patterns: "*.jar"
+        file_type: file
+        excludes: "*-sources.jar,*-javadoc.jar,original-*"
+      register: java_archive_files
+
+    - name: Require a built Java application archive
+      ansible.builtin.assert:
+        that: java_archive_files.matched > 0
+        fail_msg: "Maven did not produce an application JAR under {{ project_subdir }}/target."
+
+    - name: Create Java service directory
+      ansible.builtin.file:
+        path: /opt/{{ project_name }}
+        state: directory
+        owner: "{{ username }}"
+        group: "{{ groupname }}"
+        mode: '0755'
+
+    - name: Install the built Java application archive
+      ansible.builtin.copy:
+        src: "{{ (java_archive_files.files | sort(attribute='mtime') | last).path }}"
+        dest: /opt/{{ project_name }}/app.jar
+        remote_src: yes
+        owner: "{{ username }}"
+        group: "{{ groupname }}"
+        mode: '0644'
     
 ##### Define the project_subdir in the main var file 
 

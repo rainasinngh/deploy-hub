@@ -28,6 +28,7 @@ export function createMemoryStore() {
         id: randomUUID(),
         name: data.name,
         stack: data.stack,
+        deployMode: data.deployMode || 'dockerized',
         repoUrl: data.repoUrl,
         bitbucketProject: data.bitbucketProject || null,
         bitbucketRepo: data.bitbucketRepo || null,

@@ -11,6 +11,7 @@ export function createPgStore() {
     id: row.id,
     name: row.name,
     stack: row.stack,
+    deployMode: row.deploy_mode || 'dockerized',
     repoUrl: row.repo_url,
     bitbucketProject: row.bitbucket_project,
     bitbucketRepo: row.bitbucket_repo,
@@ -69,9 +70,9 @@ export function createPgStore() {
       try {
         await client.query('BEGIN');
         const { rows } = await client.query(
-          `INSERT INTO projects (name, stack, repo_url, bitbucket_project, bitbucket_repo)
-           VALUES ($1,$2,$3,$4,$5) RETURNING *`,
-          [data.name, data.stack, data.repoUrl, data.bitbucketProject || null, data.bitbucketRepo || null],
+          `INSERT INTO projects (name, stack, deploy_mode, repo_url, bitbucket_project, bitbucket_repo)
+           VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+          [data.name, data.stack, data.deployMode || 'dockerized', data.repoUrl, data.bitbucketProject || null, data.bitbucketRepo || null],
         );
         const project = rows[0];
         for (const e of data.environments) {
