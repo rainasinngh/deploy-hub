@@ -83,9 +83,7 @@ When running the API directly with `npm run dev:server`, copy
 | `JENKINS_USER`   | Jenkins user                                                | —                                        |
 | `JENKINS_TOKEN`  | Jenkins API token                                           | —                                        |
 | `SETUP_JENKINS_URL` | Setup controller (Ansible + job configuration)           | falls back to `JENKINS_URL`              |
-| `DELIVERY_JENKINS_URL` | Delivery controller (app pipelines)                    | falls back to `JENKINS_URL`              |
 | `SETUP_JENKINS_USER` / `SETUP_JENKINS_TOKEN` | Optional setup credentials | fall back to shared Jenkins credentials |
-| `DELIVERY_JENKINS_USER` / `DELIVERY_JENKINS_TOKEN` | Optional delivery credentials | fall back to shared Jenkins credentials |
 | `JENKINS_SETUP_JOB` | Setup-trigger job name                                      | `setup-trigger`                          |
 | `DEPLOYHUB_PUBLIC_URL` | DeployHub API URL reachable from setup Jenkins            | —                                        |
 | `DEPLOYHUB_CALLBACK_TOKEN` | Shared secret used to authenticate Jenkins callbacks     | blank disables callbacks                 |
