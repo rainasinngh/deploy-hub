@@ -12,7 +12,6 @@ import ConfirmModal from '../components/ConfirmModal.jsx';
 import EmptyState from '../components/EmptyState.jsx';
 import { IconActivity, IconAlert, IconArrowUpRight, IconCheck, IconClock, IconCode, IconDeploy, IconLayers, IconLoader, IconPlus, IconRefresh, IconRocket, IconSettings, IconSliders, IconX, IconChevronRight } from '../lib/icons.jsx';
 import { relativeTime, statusLabel } from '../lib/format.js';
-
 const POLL_MS = 10000;
 const STORAGE_KEY = 'deployhub-dashboard-v2';
 const DeploymentTrend = lazy(() => import('../components/DeploymentTrend.jsx'));
@@ -24,6 +23,7 @@ const WIDGETS = [
 ];
 const DEFAULT_IDS = ['health', 'trend', 'activity', 'applications'];
 
+/** Loads and validates the saved dashboard layout, falling back to defaults when invalid. */
 function readBoard() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
@@ -35,6 +35,7 @@ function readBoard() {
   return { ids: DEFAULT_IDS, sizes: {} };
 }
 
+/** Renders the sortable widget React component. */
 function SortableWidget({ widget, size, children, onRemove, onResize }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: widget.id });
   const style = { transform: CSS.Transform.toString(transform), transition, zIndex: isDragging ? 5 : undefined };
@@ -54,15 +55,18 @@ function SortableWidget({ widget, size, children, onRemove, onResize }) {
   );
 }
 
+/** Renders the metric React component. */
 function Metric({ label, value, sub, tone = 'violet', Icon }) {
   return <div className={`health-metric tone-${tone}`}><span className="metric-icon"><Icon size={16} /></span><span className="metric-copy"><strong>{value ?? '—'}</strong><small>{label}</small>{sub && <em>{sub}</em>}</span></div>;
 }
 
+/** Renders the status pill React component. */
 function StatusPill({ status }) {
   const label = statusLabel(status);
   return <span className={`status-pill status-${status || 'unknown'}`}><i />{label}</span>;
 }
 
+/** Renders the health widget React component. */
 function HealthWidget({ projects }) {
   const totals = projects.flatMap((project) => project.environments || []).reduce((acc, env) => {
     acc.total += 1;
@@ -80,11 +84,13 @@ function HealthWidget({ projects }) {
   </div>;
 }
 
+/** Renders the trend widget React component. */
 function TrendWidget({ deployments }) {
   if (!deployments.length) return <div className="widget-empty">Deployment records will appear here as Jenkins runs are recorded.</div>;
   return <Suspense fallback={<div className="chart-loading">Loading deployment trend…</div>}><DeploymentTrend deployments={deployments} /></Suspense>;
 }
 
+/** Renders the activity widget React component. */
 function ActivityWidget({ deployments, onOpen }) {
   if (!deployments.length) return <div className="widget-empty">No deployments have been recorded yet.</div>;
   return <div className="activity-list">
@@ -96,6 +102,7 @@ function ActivityWidget({ deployments, onOpen }) {
   </div>;
 }
 
+/** Renders the applications widget React component. */
 function ApplicationsWidget({ projects, onOpen }) {
   if (!projects.length) return <div className="widget-empty">No applications yet. Start by onboarding a Bitbucket repository.</div>;
   return <div className="applications-list">
@@ -107,6 +114,7 @@ function ApplicationsWidget({ projects, onOpen }) {
   </div>;
 }
 
+/** Renders the environment board React component. */
 function EnvironmentBoard({ projects, onOpen }) {
   const environmentCount = projects.reduce((count, project) => count + (project.environments?.length || 0), 0);
   return <section className="fleet-section">
@@ -121,6 +129,7 @@ function EnvironmentBoard({ projects, onOpen }) {
   </section>;
 }
 
+/** Renders the release blueprint React component. */
 function ReleaseBlueprint({ onNavigate }) {
   const steps = [
     { number: '01', title: 'Connect source', detail: 'Validate the Bitbucket repository and identify its application stack.', Icon: IconCode, path: '/onboard' },
@@ -134,6 +143,7 @@ function ReleaseBlueprint({ onNavigate }) {
   </section>;
 }
 
+/** Coordinates dashboard data, widget customization, and deployment actions. */
 export default function Dashboard() {
   const toast = useToast();
   const navigate = useNavigate();
@@ -148,6 +158,7 @@ export default function Dashboard() {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 7 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
   useEffect(() => localStorage.setItem(STORAGE_KEY, JSON.stringify(board)), [board]);
 
+  /** Reloads dashboard summary data after a deployment action. */
   const refetch = () => { projectsQ.refetch(); statsQ.refetch(); deploymentsQ.refetch(); };
   const totals = statsQ.data || {};
   const liveCount = projects.flatMap((p) => p.environments || []).filter((e) => e.status === 'running' || e.building).length;
@@ -162,6 +173,7 @@ export default function Dashboard() {
   ];
   const activeFlowStage = Math.max(0, flowStages.findIndex((stage) => !stage.done));
 
+  /** Starts the selected project deployment and records its result in the dashboard state. */
   async function doDeploy(project, env) {
     try {
       const res = await api.deploy(project.id, env);
@@ -169,18 +181,30 @@ export default function Dashboard() {
       setTimeout(refetch, 500);
     } catch (e) { toast.error('Deployment failed', e.message); }
   }
+
+  /** Opens the confirmation dialog for deploying the chosen project environment. */
   function deploy(project, env) { if (env.toUpperCase().includes('PROD')) setPending({ project, env }); else doDeploy(project, env); }
+
+  /** Sends the confirmed deployment request for this pipeline. */
   function confirmDeploy() { const value = pending; setPending(null); if (value) doDeploy(value.project, value.env); }
 
+  /** Persists the new widget order after a drag-and-drop operation. */
   function dropWidget(event) {
     const { active, over } = event;
     if (over && active.id !== over.id) setBoard((b) => ({ ...b, ids: arrayMove(b.ids, b.ids.indexOf(active.id), b.ids.indexOf(over.id)) }));
   }
-  function removeWidget(id) { setBoard((b) => ({ ...b, ids: b.ids.filter((item) => item !== id) })); }
-  function addWidget(id) { setBoard((b) => ({ ...b, ids: [...b.ids, id] })); }
-  function resizeWidget(id) { setBoard((b) => ({ ...b, sizes: { ...b.sizes, [id]: b.sizes[id] === 'compact' ? 'wide' : 'compact' } })); }
-  function resetBoard() { setBoard({ ids: DEFAULT_IDS, sizes: {} }); }
 
+  /** Removes a dashboard widget from the saved layout. */
+  function removeWidget(id) { setBoard((b) => ({ ...b, ids: b.ids.filter((item) => item !== id) })); }
+
+  /** Adds an available widget to the saved dashboard layout. */
+  function addWidget(id) { setBoard((b) => ({ ...b, ids: [...b.ids, id] })); }
+
+  /** Saves the updated dashboard widget size. */
+  function resizeWidget(id) { setBoard((b) => ({ ...b, sizes: { ...b.sizes, [id]: b.sizes[id] === 'compact' ? 'wide' : 'compact' } })); }
+
+  /** Resets dashboard widgets and sizes to the default layout. */
+  function resetBoard() { setBoard({ ids: DEFAULT_IDS, sizes: {} }); }
   const refreshButton = <button className="btn btn-secondary" onClick={refetch}><IconRefresh size={15} /><span>Refresh data</span></button>;
   return <>
     <Topbar title="Command center" subtitle="Deployment health and release activity across your applications" right={<>{refreshButton}<button className={`btn ${customizing ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setCustomizing((v) => !v)}><IconSettings size={15} /><span>{customizing ? 'Done' : 'Customize'}</span></button></>} />

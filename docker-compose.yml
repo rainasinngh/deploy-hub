@@ -1,5 +1,11 @@
 name: deployhub
 
+x-default-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -8,7 +14,7 @@ services:
     environment:
       POSTGRES_DB: deployhub
       POSTGRES_USER: deployhub
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-deployhub-local}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the root .env}
     volumes:
       - deployhub-db:/var/lib/postgresql/data
     healthcheck:
@@ -17,18 +23,22 @@ services:
       timeout: 3s
       retries: 20
     networks: [deployhub-private]
+    restart: unless-stopped
+    logging: *default-logging
 
   seed:
     build:
       context: ./server
     command: ["npm", "run", "seed"]
     environment:
-      DATABASE_URL: postgresql://deployhub:${POSTGRES_PASSWORD:-deployhub-local}@postgres:5432/deployhub
+      DATABASE_URL: postgresql://deployhub:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the root .env}@postgres:5432/deployhub
+      SEED_SAMPLE_DATA: ${SEED_SAMPLE_DATA:-false}
     depends_on:
       postgres:
         condition: service_healthy
     networks: [deployhub-private]
     restart: "no"
+    logging: *default-logging
 
   api:
     build:
@@ -37,8 +47,10 @@ services:
       - "host.docker.internal:host-gateway"
     environment:
       PORT: 4000
+      NODE_ENV: ${NODE_ENV:-production}
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-0}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
-      DATABASE_URL: postgresql://deployhub:${POSTGRES_PASSWORD:-deployhub-local}@postgres:5432/deployhub
+      DATABASE_URL: postgresql://deployhub:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the root .env}@postgres:5432/deployhub
       JENKINS_URL: ${JENKINS_URL:-}
       JENKINS_USER: ${JENKINS_USER:-}
       JENKINS_TOKEN: ${JENKINS_TOKEN:-}
@@ -59,21 +71,29 @@ services:
       seed:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 10s
       timeout: 3s
       retries: 10
     networks: [deployhub-private]
+    read_only: true
+    tmpfs: [/tmp]
+    restart: on-failure:5
+    logging: *default-logging
 
   web:
     build:
       context: ./client
     ports:
-      - "${DEPLOYHUB_WEB_PORT:-5173}:80"
+      - "${DEPLOYHUB_WEB_PORT:-5173}:8080"
     depends_on:
       api:
         condition: service_healthy
     networks: [deployhub-private]
+    read_only: true
+    tmpfs: [/tmp]
+    restart: unless-stopped
+    logging: *default-logging
 
   setup-jenkins:
     image: jenkins/jenkins:lts-jdk21
@@ -83,6 +103,7 @@ services:
     volumes:
       - setup-jenkins-home:/var/jenkins_home
     networks: [deployhub-private]
+    logging: *default-logging
 
   delivery-jenkins:
     image: jenkins/jenkins:lts-jdk21
@@ -92,6 +113,7 @@ services:
     volumes:
       - delivery-jenkins-home:/var/jenkins_home
     networks: [deployhub-private]
+    logging: *default-logging
 
 volumes:
   deployhub-db:

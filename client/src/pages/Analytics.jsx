@@ -10,6 +10,7 @@ import Spinner from '../components/Spinner.jsx';
 import { IconAlert, IconCheck, IconClock, IconDeploy } from '../lib/icons.jsx';
 import { formatDuration, relativeTime } from '../lib/format.js';
 
+/** Renders the analytics React component. */
 export default function Analytics() {
   const navigate = useNavigate();
   const deploymentsQ = usePolling(() => api.deployments(false), 15000);

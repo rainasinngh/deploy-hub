@@ -23,3 +23,7 @@ npm-debug.log*
 Thumbs.db
 .claude/
 deploy-hub.zip
+backups/
+*.dump
+.htpasswd
+secrets/

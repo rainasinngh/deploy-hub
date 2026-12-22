@@ -4,8 +4,11 @@ import { jobName } from '../utils/jobName.js';
 // Deterministic-ish timestamps relative to "now" so the seeded
 // dashboard always looks freshly active regardless of when it boots.
 const minsAgo = (m) => new Date(Date.now() - m * 60 * 1000).toISOString();
+
+/** Builds a timestamp a specified number of hours before the current time. */
 const hrsAgo = (h) => new Date(Date.now() - h * 60 * 60 * 1000).toISOString();
 
+/** Creates the sample VM records used by the mock data store. */
 export function seedVms() {
   return [];
 }
@@ -17,7 +20,10 @@ const env = (projectName, name, vmId) => ({
   jobName: jobName(projectName, name),
 });
 
+/** Creates sample project and environment data for local mock mode. */
 export function seedProjects() {
+
+  /** Creates the project fixture and its environment records for mock mode. */
   const p = (name, stack, bitbucketProject, bitbucketRepo, meta, envs) => ({
     id: randomUUID(),
     name,
@@ -58,7 +64,6 @@ export function seedDeployments(projects) {
   const midnight = new Date();
   midnight.setHours(0, 0, 0, 0);
   const elapsed = Math.max(Date.now() - midnight.getTime(), 6 * 60 * 1000);
-
   const specs = projects.map((p) => ({
     projectId: p.id,
     projectName: p.name,
@@ -76,7 +81,6 @@ export function seedDeployments(projects) {
       triggeredBy: billing.lastDeployedBy,
     });
   }
-
   const n = specs.length;
   let build = 300;
   return specs.map((s, i) => ({

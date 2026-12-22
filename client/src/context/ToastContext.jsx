@@ -1,15 +1,13 @@
 import { createContext, useContext, useState, useCallback, useRef } from 'react';
-
 const ToastContext = createContext(null);
 
+/** Provides toast state and actions to the React component tree. */
 export function ToastProvider({ children }) {
   const [toasts, setToasts] = useState([]);
   const idRef = useRef(0);
-
   const remove = useCallback((id) => {
     setToasts((t) => t.filter((x) => x.id !== id));
   }, []);
-
   const push = useCallback(
     (toast) => {
       const id = (idRef.current += 1);
@@ -44,6 +42,7 @@ export function ToastProvider({ children }) {
   );
 }
 
+/** Returns the toast actions from the nearest ToastProvider. */
 export function useToast() {
   const ctx = useContext(ToastContext);
   if (!ctx) throw new Error('useToast must be used within ToastProvider');

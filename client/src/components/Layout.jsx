@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { IconMenu } from '../lib/icons.jsx';
 import { motion, useScroll, useTransform } from 'motion/react';
 
+/** Renders the layout React component. */
 export default function Layout() {
   const [navOpen, setNavOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('deployhub-sidebar-collapsed') === 'true');

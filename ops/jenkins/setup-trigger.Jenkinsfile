@@ -1,15 +1,21 @@
 import groovy.json.JsonOutput
 import groovy.json.JsonSlurperClassic
 
+// Resolve the Jenkins credential used to authenticate status callbacks to DeployHub.
 def callbackCredentialId() { env.DEPLOYHUB_CALLBACK_CREDENTIAL_ID ?: 'deployhub-callback-token' }
+// Resolve the Jenkins credential containing the VM ID to SSH credential mapping.
 def vmMapCredentialId() { env.DEPLOYHUB_VM_CREDENTIAL_MAP_CREDENTIAL_ID ?: 'deployhub-vm-credential-map' }
+// Resolve the Jenkins credential used to call Delivery Jenkins.
 def deliveryCredentialId() { env.DEPLOYHUB_DELIVERY_JENKINS_CREDENTIAL_ID ?: 'deployhub-delivery-controller' }
+// Configure how long setup waits for a target Jenkins agent to come online.
 def agentWaitMinutes() { (env.DEPLOYHUB_AGENT_WAIT_MINUTES ?: '30') as Integer }
 
+// Convert a project or environment name into a safe, consistent identifier.
 def slug(String value) {
     value.toLowerCase().trim().replaceAll(/[^a-z0-9]+/, '-').replaceAll(/^-+|-+$/, '').replaceAll(/-{2,}/, '-')
 }
 
+// Send an onboarding step update to DeployHub and remember the active step.
 def reportStep(String requestId, String step, String status, String message = '') {
     if (status == 'running') env.DEPLOYHUB_ACTIVE_STEP = step
     if (!params.DEPLOYHUB_BASE_URL?.trim()) return
@@ -28,6 +34,7 @@ def reportStep(String requestId, String step, String status, String message = ''
     if (status in ['done', 'failed']) env.DEPLOYHUB_ACTIVE_STEP = ''
 }
 
+// Make an authenticated request to Delivery Jenkins, adding CSRF handling to POSTs.
 def deliveryRequest(String url, String method = 'GET', String body = null) {
     def args = [
         httpMode: method,
@@ -45,10 +52,12 @@ def deliveryRequest(String url, String method = 'GET', String body = null) {
     httpRequest(args)
 }
 
+// Parse a JSON response from Delivery Jenkins, using an empty object for no body.
 def deliveryJson(String url) {
     new JsonSlurperClassic().parseText(deliveryRequest(url).content ?: '{}')
 }
 
+// Poll a Jenkins queue item until it starts, is cancelled, or exceeds the timeout.
 def waitForQueueItem(String queueUrl, String deliveryBase) {
     def apiUrl = queueUrl.endsWith('/') ? "${queueUrl}api/json" : "${queueUrl}/api/json"
     def deadline = System.currentTimeMillis() + 15 * 60 * 1000
@@ -61,6 +70,7 @@ def waitForQueueItem(String queueUrl, String deliveryBase) {
     error("Timed out waiting for Delivery Jenkins queue item at ${deliveryBase}.")
 }
 
+// Poll a Delivery Jenkins build until it completes successfully or times out.
 def waitForBuild(String buildUrl) {
     def apiUrl = "${buildUrl.replaceAll('/+$', '')}/api/json?tree=building,result,number"
     def deadline = System.currentTimeMillis() + 60 * 60 * 1000
@@ -75,6 +85,7 @@ def waitForBuild(String buildUrl) {
     error("Timed out waiting for Delivery Jenkins build at ${buildUrl}.")
 }
 
+// Remove only temporary credentials created for this onboarding request.
 def cleanupTemporaryCredentials(String requestJson) {
     if (!requestJson?.trim()) return
     def request = new JsonSlurperClassic().parseText(requestJson)
@@ -96,6 +107,7 @@ def cleanupTemporaryCredentials(String requestJson) {
     }
 }
 
+// Wait until the requested VM label is online and available in Delivery Jenkins.
 def waitForAgent(String deliveryBase, String agentLabel) {
     def url = "${deliveryBase.replaceAll('/+$', '')}/computer/api/json?tree=computer[displayName,offline,temporarilyOffline,assignedLabels[name]]"
     def deadline = System.currentTimeMillis() + agentWaitMinutes() * 60 * 1000
@@ -111,6 +123,7 @@ def waitForAgent(String deliveryBase, String agentLabel) {
     error("Jenkins agent '${agentLabel}' did not become online within ${agentWaitMinutes()} minutes.")
 }
 
+// Queue a Delivery Jenkins job and wait for its resulting build to finish.
 def triggerAndWait(String deliveryBase, String folderName, String jobName) {
     def url = "${deliveryBase.replaceAll('/+$', '')}/job/${folderName}/job/${jobName}/build"
     def response = deliveryRequest(url, 'POST')
@@ -121,6 +134,7 @@ def triggerAndWait(String deliveryBase, String folderName, String jobName) {
     waitForBuild(buildUrl)
 }
 
+// Run the requested Ansible playbook against one VM using temporary inventory and vars.
 def runAnsible(Map target, Map inputVars, Map vmCredentialMap, String playbook) {
     def credential = vmCredentialMap[target.vmId]?.toString()
     if (!credential) error("No SSH credential mapping exists for VM '${target.vmId}' in Jenkins credential '${vmMapCredentialId()}'.")
@@ -165,6 +179,7 @@ def runAnsible(Map target, Map inputVars, Map vmCredentialMap, String playbook) 
     }
 }
 
+// Commit DeployHub's generated pipeline configuration to the selected Bitbucket branch.
 def publishGeneratedFiles(Map request, Map target, String bitbucketCredentialId) {
     def branchName = target.branch?.toString()
     if (!branchName || branchName.startsWith('-') || branchName.contains('..') || !(branchName ==~ /[A-Za-z0-9_./-]{1,200}/)) {

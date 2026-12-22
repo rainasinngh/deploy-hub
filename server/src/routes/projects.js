@@ -3,7 +3,6 @@ import store from '../db/store.js';
 import * as jenkins from '../services/jenkins.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { badRequest, notFoundError } from '../utils/ApiError.js';
-
 const router = Router();
 
 // No auth layer in this demo; deploys are attributed to this user.
@@ -30,6 +29,7 @@ async function enrichProject(project, vmMap) {
   return { ...project, environments };
 }
 
+/** Builds a VM lookup map for project and environment responses. */
 async function vmMap() {
   const vms = await store.listVms();
   return new Map(vms.map((v) => [v.id, v]));
@@ -97,6 +97,7 @@ router.get(
   }),
 );
 
+/** Finds an environment on a project by its configured name. */
 function findEnv(project, envName) {
   return project.environments.find((e) => e.name === envName);
 }

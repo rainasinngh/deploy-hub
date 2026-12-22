@@ -57,14 +57,14 @@ there if that repository is private.
 
 Create a temporary Job DSL seed job on **Setup Jenkins** that checks out this
 repository and processes `ops/jenkins/dsl/SetupTriggerJob.groovy`. Pass these
-DSL parameters to `additionalParameters`:
+values as seed-job build parameters (or `additionalParameters`):
 
 - `DEPLOYHUB_REPO_URL`: clone URL of this DeployHub repository.
-- `DEPLOYHUB_REPO_CREDENTIAL_ID`: Jenkins credential ID for that URL.
+- `DEPLOYHUB_REPO_CREDENTIAL_ID`: optional Jenkins credential ID for a private repository; leave blank for a public repository.
 - `DEPLOYHUB_REPO_BRANCH`: branch to run, for example `*/main`.
 
 Repeat on **Delivery Jenkins**, processing
-`ops/jenkins/dsl/DeliverySeedJob.groovy` with the same three values. The DSL
+`ops/jenkins/dsl/DeliverySeedJob.groovy` with the same values. The DSL
 creates the pipeline jobs from `setup-trigger.Jenkinsfile` and
 `delivery-seed.Jenkinsfile`. The temporary seed jobs can then be disabled or
 removed.

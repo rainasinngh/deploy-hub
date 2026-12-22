@@ -19,13 +19,16 @@ export default function ProjectRow({ project, onRequestDeploy }) {
   const envs = project.environments || [];
   const defaultEnv = envs[0]?.name;
 
+  /** Opens the deployment log view for this project. */
   const viewLogs = (env) => navigate(`/logs/${project.id}/${encodeURIComponent(env || defaultEnv)}`);
 
+  /** Updates the selected environment before starting a deployment. */
   const pickEnv = (env) => {
     setMenuOpen(false);
     onRequestDeploy(project, env);
   };
 
+  /** Opens the deployment confirmation flow for the selected project environment. */
   const handleDeployClick = () => {
     if (envs.length === 1) pickEnv(envs[0].name);
     else setMenuOpen((o) => !o);

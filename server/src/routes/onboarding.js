@@ -10,17 +10,18 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { badRequest, notFoundError, unavailableError } from '../utils/ApiError.js';
 import { timingSafeEqual } from 'node:crypto';
 import { logger } from '../utils/logger.js';
-
 const router = Router();
-
 const VALID_ENVS = ['QA', 'UAT', 'PROD', 'QA-SAAS'];
 const ANSIBLE_STACK = { 'php-laravel': 'php', nodejs: 'nodejs', java: 'java', wordpress: 'wordpress' };
+
+/** Adds a short delay to mock setup progress so the UI can display each state. */
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 // Visible pacing for the progress tracker in mock mode; live mode is
 // paced by real API latency plus a small floor.
 const STEP_DELAY = jenkins.isSetupMock ? 1400 : 400;
 const CALLBACK_STEPS = new Set(['vm', 'agent', 'repo', 'pipeline', 'deploy', 'verify']);
 
+/** Compares the Jenkins callback token without leaking timing information. */
 function validCallbackToken(value) {
   const expected = config.jenkins.callbackToken;
   if (!expected || !value) return false;
@@ -58,6 +59,7 @@ router.post(
   }),
 );
 
+/** Validates and normalizes onboarding input before preview or setup. */
 function validateConfig(body) {
   const { name, repoUrl, stack, environments, operation = 'new-project', projectId, deployMode = 'dockerized' } = body || {};
   if (!['new-project', 'add-environment'].includes(operation)) throw badRequest('operation must be new-project or add-environment');
@@ -132,6 +134,7 @@ function validateConfig(body) {
   };
 }
 
+/** Resolves the submitted project and VM references against stored records. */
 async function resolveConfig(body) {
   const cfg = validateConfig(body);
   if (!jenkins.isSetupMock && cfg.stack === 'docker') {
@@ -164,6 +167,7 @@ async function resolveConfig(body) {
   };
 }
 
+/** Checks the requested Bitbucket branches for Dockerfiles and a supported Compose file. */
 async function validateRepositoryDeploymentFiles(cfg) {
   if (jenkins.isSetupMock || bitbucket.isMock || cfg.deployMode !== 'dockerized') return;
   const parsed = bitbucket.parseRepoUrl(cfg.repoUrl);
@@ -185,6 +189,7 @@ async function validateRepositoryDeploymentFiles(cfg) {
   }
 }
 
+/** Resolves VM names in onboarding input to the configured VM inventory records. */
 async function withVmNames(environments) {
   const vms = await store.listVms();
   const byId = new Map(vms.map((v) => [v.id, v]));
@@ -194,6 +199,7 @@ async function withVmNames(environments) {
   });
 }
 
+/** Maps onboarding fields to the variable names expected by Ansible roles. */
 function ansibleVarsFor(cfg, env) {
   const projectName = slugify(cfg.name);
   return {
@@ -250,6 +256,7 @@ function initialSteps() {
   ];
 }
 
+/** Updates one progress step in a stored onboarding request. */
 async function setStep(id, key, patch) {
   const rec = await store.getOnboarding(id);
   if (!rec) return;
@@ -257,6 +264,7 @@ async function setStep(id, key, patch) {
   await store.updateOnboarding(id, { steps });
 }
 
+/** Persists a project after its setup pipeline reports verification success. */
 async function registerCompletedProject(id, cfg) {
   const rec = await store.getOnboarding(id);
   if (!rec || rec.projectId) return rec?.projectId || null;
@@ -324,7 +332,6 @@ async function processOnboarding(id, cfg) {
     // Secret values are not included in REQUEST_JSON or the onboarding record.
     environments = environments.map(({ appEnvContent, dockerEnvContent, ...environment }) => environment);
     const runtimeCfg = { ...cfg, environments };
-
     const vmMap = new Map((await store.listVms()).map((v) => [v.id, v]));
     const requestPayload = {
       requestId: id,

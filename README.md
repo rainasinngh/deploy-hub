@@ -49,7 +49,7 @@ cp .env.compose.example .env
 docker compose up --build
 ```
 
-Open **http://localhost:5173**. The UI, API, and PostgreSQL run in separate containers; PostgreSQL is initialized with the sample dataset. Jenkins integrations remain mocked until configured.
+Open **http://localhost:5173**. The UI, API, and PostgreSQL run in separate containers. The example enables sample records for local demos; set `SEED_SAMPLE_DATA=false` for real data. Jenkins integrations remain mocked until configured.
 
 To start separate local Setup and Delivery Jenkins controllers as well:
 
@@ -63,16 +63,22 @@ Complete each Jenkins controller's initial setup and install/configure its jobs 
 
 ## Configuration
 
-All configuration lives in `server/.env` (copy the template and edit):
+Docker Compose reads configuration from the repository root `.env`. Start with
+the local example, then replace every example secret before using real services:
 
 ```bash
-cp server/.env.example server/.env
+cp .env.compose.example .env
+chmod 600 .env
 ```
+
+When running the API directly with `npm run dev:server`, copy
+`server/.env.example` to `server/.env` instead. Do not commit either file.
 
 | Variable         | Purpose                                                     | Blank / default behaviour                |
 | ---------------- | ----------------------------------------------------------- | ---------------------------------------- |
 | `PORT`           | API port                                                    | `4000`                                   |
-| `CORS_ORIGIN`    | Comma-separated allowed origins (the Vite dev server)       | `http://localhost:5173`                  |
+| `CORS_ORIGIN`    | Comma-separated allowed origins                            | `http://localhost:5173`                  |
+| `NODE_ENV`       | Runtime mode                                                | local example uses `development`; Compose defaults to `production` |
 | `JENKINS_URL`    | Jenkins base URL                                            | **blank → simulated Jenkins**            |
 | `JENKINS_USER`   | Jenkins user                                                | —                                        |
 | `JENKINS_TOKEN`  | Jenkins API token                                           | —                                        |
@@ -87,13 +93,21 @@ cp server/.env.example server/.env
 | `BITBUCKET_USER` | Bitbucket user                                              | —                                        |
 | `BITBUCKET_TOKEN`| Bitbucket token                                             | —                                        |
 | `BITBUCKET_JENKINS_CREDENTIAL_ID` | Jenkins credential ID used by setup-trigger for app repo checkout/push | — |
-| `DATABASE_URL`   | PostgreSQL connection string                                | **blank → seeded in-memory store**       |
+| `POSTGRES_PASSWORD` | Password for the Compose PostgreSQL role                 | required; use a random hex value         |
+| `SEED_SAMPLE_DATA` | Insert demonstration projects and builds                    | `false`; set `true` only for local demos |
+| `TRUST_PROXY_HOPS` | Trusted proxy count for client IP rate limiting             | `0`; set to your verified proxy topology |
 
-Set separate Setup and Delivery Jenkins URLs for separate controllers, or use `JENKINS_URL` while running one controller. Each missing integration remains mocked. Credentials stay on the server and are never sent to the browser. `/api/config` reports each integration's mode and endpoint only.
+Set separate Setup and Delivery Jenkins URLs for separate controllers, or use `JENKINS_URL` while running one controller. Missing integration URLs enable mock mode in development. Production must use live services and must not seed demonstration records. Credentials stay on the server and are never sent to the browser. `/api/config` reports each integration's mode and endpoint only.
 
 For live onboarding progress, set `DEPLOYHUB_CALLBACK_TOKEN` in DeployHub and Jenkins credentials. Setup Jenkins posts stage updates to `${DEPLOYHUB_PUBLIC_URL}/api/onboard/<request-id>/events` with the `X-DeployHub-Callback-Token` header. See [docs/integration-workflow.md](docs/integration-workflow.md) for the service and request contract.
 
-> **Going live with PostgreSQL:** set `DATABASE_URL` (e.g. `postgresql://deployhub:deployhub@localhost:5432/deployhub`) then run `npm run seed` to create and populate the schema.
+> **Direct API development with PostgreSQL:** set `DATABASE_URL` in `server/.env` (for example `postgresql://deployhub:password@localhost:5432/deployhub`) and run `npm run seed` to apply the schema. Add `SEED_SAMPLE_DATA=true` only when you also want local demonstration records. Compose wires its PostgreSQL connection automatically from the root `.env`.
+
+> **Production access control:** the current application has no user login or
+> role-based access control. Do not expose it to the public internet until an
+> SSO/authentication provider and authorization policy are selected and wired
+> into the UI and API. TLS must terminate at a trusted HTTPS proxy, with the
+> application port restricted to that proxy.
 
 ---
 
@@ -117,7 +131,7 @@ Run from the repository root:
 ## Tech stack
 
 **Frontend:** React 18 · Vite 6 · React Router 6 · plain CSS
-**Backend:** Node.js · Express 4 (ESM) · pg · cors · morgan · dotenv
+**Backend:** Node.js · Express 4 (ESM) · pg · cors · Helmet · dotenv
 **Integrations:** Jenkins REST · Bitbucket Server REST · PostgreSQL — each with a mock twin
 
 ---

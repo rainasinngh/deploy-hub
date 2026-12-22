@@ -1,7 +1,6 @@
 import { Router } from 'express';
 import store from '../db/store.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
-
 const router = Router();
 
 // GET /api/deployments?today=1 — global deployment history.

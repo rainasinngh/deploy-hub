@@ -9,10 +9,11 @@ import WizardSteps from '../components/WizardSteps.jsx';
 import Tracker from '../components/Tracker.jsx';
 import { IconCheck, IconChevronRight, IconArrowLeft, IconRocket } from '../lib/icons.jsx';
 import { stackLabel } from '../lib/format.js';
-
 const STEP_LABELS = ['Repository', 'Stack', 'Deployment', 'Environments', 'Variables', 'Preview', 'Confirm'];
 const ALL_ENVS = ['QA', 'UAT', 'PROD', 'QA-SAAS'];
 const ENV_DESC = { QA: 'Quality assurance', UAT: 'User acceptance', PROD: 'Production', 'QA-SAAS': 'SaaS QA tenant' };
+
+/** Checks that a port is an integer between 1 and 65535. */
 const isValidPort = (value) => /^\d+$/.test(String(value ?? '')) && Number(value) >= 1 && Number(value) <= 65535;
 const STACKS = [
   { value: 'php-laravel', label: 'PHP / Laravel', hint: 'composer.json' },
@@ -22,6 +23,7 @@ const STACKS = [
   { value: 'docker', label: 'Docker', hint: 'Dockerfile' },
 ];
 
+/** Renders the summary row React component. */
 function SummaryRow({ label, value }) {
   return (
     <div className="flex-between" style={{ padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
@@ -31,6 +33,7 @@ function SummaryRow({ label, value }) {
   );
 }
 
+/** Coordinates onboarding state, validation, preview, and setup submission. */
 export default function Onboard() {
   const navigate = useNavigate();
   const toast = useToast();
@@ -66,6 +69,7 @@ export default function Onboard() {
     api.projects().then(setProjects).catch(() => setProjects([]));
   }, []);
 
+  /** Maps wizard state to the onboarding API shape; includes env-file values only on confirmation. */
   const envArray = ({ includeSecrets = false } = {}) => Object.entries(selectedEnvs).map(([envName, vmId]) => ({
     name: envName,
     vmId,
@@ -83,6 +87,8 @@ export default function Onboard() {
     projectSubdir: environmentOptions[envName]?.projectSubdir || '.',
     phpVersion: environmentOptions[envName]?.phpVersion || '8.2',
   }));
+
+  /** Looks up the display name for a selected VM. */
   const vmName = (id) => vms.find((v) => v.id === id)?.name || id;
   const selectedProject = projects.find((p) => p.id === existingProjectId);
 
@@ -93,6 +99,7 @@ export default function Onboard() {
     setDetection(null); // repo changed → detection is stale
   }
 
+  /** Stores the project selected in the repository step and advances the onboarding state. */
   function chooseProject(projectId) {
     setExistingProjectId(projectId);
     setSelectedEnvs({});
@@ -111,6 +118,7 @@ export default function Onboard() {
     setRepoState({ status: 'valid', data: { project: project.bitbucketProject, repo: project.bitbucketRepo } });
   }
 
+  /** Validates the repository using the configured mock Bitbucket fixtures. */
   async function validateRepo() {
     setRepoState({ status: 'checking' });
     try {
@@ -122,6 +130,7 @@ export default function Onboard() {
     }
   }
 
+  /** Requests stack detection from the API using the selected repository. */
   async function runDetect() {
     if (operation === 'add-environment') return;
     setDetecting(true);
@@ -136,6 +145,7 @@ export default function Onboard() {
     }
   }
 
+  /** Adds or removes an environment from the onboarding selection. */
   function toggleEnv(envName) {
     setSelectedEnvs((prev) => {
       const next = { ...prev };
@@ -161,6 +171,7 @@ export default function Onboard() {
     }));
   }
 
+  /** Validates and saves a VM target through the VM inventory API. */
   async function createTargetVm(envName) {
     setAddingVm(true);
     try {
@@ -177,10 +188,12 @@ export default function Onboard() {
     }
   }
 
+  /** Applies one field change to the selected environment configuration. */
   function updateEnvironment(envName, patch) {
     setEnvironmentOptions((prev) => ({ ...prev, [envName]: { ...prev[envName], ...patch } }));
   }
 
+  /** Requests generated setup files for the current onboarding configuration. */
   async function loadPreview() {
     setPreviewLoading(true);
     setPreviewError('');
@@ -200,6 +213,7 @@ export default function Onboard() {
     }
   }
 
+  /** Submits the confirmed onboarding request and starts provisioning. */
   async function confirm() {
     try {
       const r = await api.onboard.confirm({
@@ -237,6 +251,7 @@ export default function Onboard() {
     true,
   ];
 
+  /** Advances the wizard only when the current step is valid. */
   function goNext() {
     if (!canLeave[step]) return;
     const next = step + 1;
@@ -244,6 +259,8 @@ export default function Onboard() {
     if (next === 1 && !detection && operation === 'new-project') runDetect();
     if (next === 5) loadPreview();
   }
+
+  /** Returns the wizard to its previous step. */
   const goBack = () => setStep((s) => Math.max(0, s - 1));
 
   // ---- Progress polling (provisioning phase) ----

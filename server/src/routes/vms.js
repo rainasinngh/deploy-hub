@@ -3,7 +3,6 @@ import { isIP } from 'node:net';
 import store from '../db/store.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { badRequest } from '../utils/ApiError.js';
-
 const router = Router();
 const VALID_ENVS = ['QA', 'UAT', 'PROD', 'QA-SAAS'];
 const SAMPLE_VM_IDS = new Set(['vm-qa-01', 'vm-qa-02', 'vm-uat-01', 'vm-prod-01', 'vm-prod-02', 'vm-saas-01']);
@@ -12,6 +11,8 @@ const SAMPLE_VM_IDS = new Set(['vm-qa-01', 'vm-qa-02', 'vm-uat-01', 'vm-prod-01'
 router.get(
   '/vms',
   asyncHandler(async (req, res) => {
+
+    /** Builds the map used to attach VM details to environment responses. */
     const vms = (await store.listVms()).filter((vm) => !SAMPLE_VM_IDS.has(vm.id));
     res.json(vms);
   }),
@@ -37,7 +38,6 @@ router.post(
     if (!/^[a-zA-Z0-9_.-]{1,128}$/.test(cleanLabel)) {
       throw badRequest('Enter the Jenkins agent label configured for this VM.');
     }
-
     const existing = await store.listVms();
     if (existing.some((vm) => vm.name.toLowerCase() === cleanName.toLowerCase() && vm.envType === envType)) {
       throw badRequest(`A VM named "${cleanName}" already exists for ${envType}.`);

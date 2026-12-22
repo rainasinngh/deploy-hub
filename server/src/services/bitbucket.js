@@ -12,6 +12,7 @@ const BASE = config.bitbucket.url.replace(/\/+$/, '');
 export const isCloud = /bitbucket\.org/i.test(BASE);
 const CLOUD_API = 'https://api.bitbucket.org/2.0';
 
+/** Builds the Basic Authorization header for the configured integration account. */
 function authHeader() {
   const { user, token } = config.bitbucket;
   if (user) {
@@ -59,6 +60,7 @@ async function cloudGetRepo(workspace, repoSlug) {
   return res;
 }
 
+/** Validates a Bitbucket Cloud repository and returns its default branch details. */
 async function cloudValidateRepo(workspace, repoSlug) {
   const res = await cloudGetRepo(workspace, repoSlug);
   if (res.status === 404) return { valid: false, status: 404, message: 'Repository not found' };
@@ -78,6 +80,7 @@ async function cloudValidateRepo(workspace, repoSlug) {
   };
 }
 
+/** Lists Bitbucket Cloud files recursively for a branch, following pagination. */
 async function cloudListFiles(workspace, repoSlug, requestedBranch) {
   const repoRes = await cloudGetRepo(workspace, repoSlug);
   if (!repoRes.ok) throw new Error(`Bitbucket ${repoRes.status} fetching ${workspace}/${repoSlug}`);
@@ -100,6 +103,7 @@ async function cloudListFiles(workspace, repoSlug, requestedBranch) {
   return paths;
 }
 
+/** Commits one generated file to the requested Bitbucket Cloud branch. */
 async function cloudCommitFile(workspace, repoSlug, path, content, message, branch = 'main') {
   const form = new FormData();
   form.append(path, content);
@@ -133,6 +137,7 @@ async function serverValidateRepo(project, repo) {
   };
 }
 
+/** Lists Bitbucket Server files for a branch. */
 async function serverListFiles(project, repo, branch) {
   const params = new URLSearchParams({ limit: '1000' });
   if (branch) params.set('at', `refs/heads/${branch}`);
@@ -144,6 +149,7 @@ async function serverListFiles(project, repo, branch) {
   return data.values || [];
 }
 
+/** Commits one generated file to a Bitbucket Server repository branch. */
 async function serverCommitFile(project, repo, path, content, message, branch = 'main') {
   const form = new FormData();
   form.append('content', content);
@@ -158,14 +164,17 @@ async function serverCommitFile(project, repo, path, content, message, branch = 
   return { committed: true, path, commitId: data.id || null };
 }
 
+/** Selects the live repository validation path for Cloud or Server Bitbucket. */
 async function liveValidateRepo(project, repo) {
   return isCloud ? cloudValidateRepo(project, repo) : serverValidateRepo(project, repo);
 }
 
+/** Selects the live recursive file listing path for Cloud or Server Bitbucket. */
 async function liveListFiles(project, repo, branch) {
   return isCloud ? cloudListFiles(project, repo, branch) : serverListFiles(project, repo, branch);
 }
 
+/** Selects the live file commit path for Cloud or Server Bitbucket. */
 async function liveCommitFile(project, repo, path, content, message, branch) {
   return isCloud
     ? cloudCommitFile(project, repo, path, content, message, branch)
@@ -177,10 +186,12 @@ export async function validateRepo(project, repo) {
   return USE_MOCK ? mock.validateRepo(project, repo) : liveValidateRepo(project, repo);
 }
 
+/** Lists repository files through mock data or the configured Bitbucket API. */
 export async function listFiles(project, repo, branch) {
   return USE_MOCK ? mock.listFiles(project, repo) : liveListFiles(project, repo, branch);
 }
 
+/** Commits generated configuration through mock data or the configured Bitbucket API. */
 export async function commitFile(project, repo, path, content, message, branch = 'main') {
   return USE_MOCK
     ? mock.commitFile(project, repo, path, content, message)

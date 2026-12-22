@@ -9,7 +9,6 @@ export function usePolling(fn, intervalMs, { enabled = true, deps = [] } = {}) {
   const [loading, setLoading] = useState(true);
   const savedFn = useRef(fn);
   savedFn.current = fn;
-
   const run = useCallback(async () => {
     try {
       const d = await savedFn.current();

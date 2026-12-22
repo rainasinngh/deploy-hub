@@ -21,6 +21,7 @@ function fileSetFor(repo) {
   return ['package.json', 'package-lock.json', 'src/index.js', 'README.md'];
 }
 
+/** Validates the repository using the configured mock Bitbucket fixtures. */
 export function validateRepo(project, repo) {
   // Let a couple of obvious names demonstrate the "not found" path.
   if (/(notfound|missing|does-not-exist)/i.test(repo)) {
@@ -37,10 +38,12 @@ export function validateRepo(project, repo) {
   };
 }
 
+/** Lists repository files through mock data or the configured Bitbucket API. */
 export function listFiles(project, repo) {
   return fileSetFor(repo);
 }
 
+/** Commits generated configuration through mock data or the configured Bitbucket API. */
 export function commitFile(project, repo, path, _content, message) {
   return {
     committed: true,

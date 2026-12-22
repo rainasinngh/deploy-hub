@@ -9,6 +9,7 @@ import StatusPill from '../components/StatusPill.jsx';
 import { IconAlert, IconDeploy, IconGitBranch, IconLogs, IconRefresh, IconSearch } from '../lib/icons.jsx';
 import { formatDuration, relativeTime } from '../lib/format.js';
 
+/** Renders the deployments React component. */
 export default function Deployments() {
   const navigate = useNavigate();
   const [params] = useSearchParams();

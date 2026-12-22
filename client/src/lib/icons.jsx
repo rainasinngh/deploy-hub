@@ -5,6 +5,7 @@ import {
   Sun, X,
 } from 'lucide-react';
 
+/** Maps application icon names to their Lucide React components. */
 const icon = (Component) => function LucideIcon({ size = 18, ...props }) {
   return <Component size={size} strokeWidth={1.8} {...props} />;
 };

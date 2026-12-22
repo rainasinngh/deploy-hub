@@ -2,6 +2,7 @@
 // For production, set VITE_API_BASE to the API origin.
 const BASE = import.meta.env.VITE_API_BASE || '';
 
+/** Sends an API request and converts non-success responses into actionable errors. */
 async function request(path, options = {}) {
   const res = await fetch(`${BASE}/api${path}`, {
     headers: { 'Content-Type': 'application/json' },
@@ -19,8 +20,8 @@ async function request(path, options = {}) {
   return data;
 }
 
+/** Serializes a request body and sends it with the shared API client. */
 const post = (path, body) => request(path, { method: 'POST', body: JSON.stringify(body || {}) });
-
 export const api = {
   health: () => request('/health'),
   config: () => request('/config'),

@@ -28,10 +28,12 @@ function seed() {
   }
 }
 
+/** Creates a mock build record and schedules its simulated completion. */
 function mkBuild(number, startedAt, durationMs, outcome, by, job, env) {
   return { number, startedAt, durationMs, outcome, by, node: nodeFor(env), params: null };
 }
 
+/** Returns the mock build history for the requested Jenkins job. */
 function nodeFor(env) {
   if (!env) return 'built-in';
   if (env.includes('PROD')) return 'prod-runner-01';
@@ -42,11 +44,13 @@ function nodeFor(env) {
 
 seed();
 
+/** Extracts the project and environment names encoded in a Jenkins job path. */
 function envFromJob(job) {
   const m = job.match(/-(QA-SAAS|QA|UAT|PROD)$/);
   return m ? m[1] : '';
 }
 
+/** Checks whether building satisfies the helper’s condition. */
 function isBuilding(b, now = Date.now()) {
   return now - b.startedAt < b.durationMs;
 }
@@ -68,7 +72,6 @@ export function getBuild(jobName) {
     actions: [{ causes: [{ userName: b.by, shortDescription: `Started by user ${b.by}` }] }],
   };
 }
-
 const STAGES = [
   { at: 0.0, lines: (env, by) => [`Started by user ${by}`, `Running on ${'agent'} in /home/jenkins/workspace`] },
   { at: 0.08, lines: () => ['[Pipeline] stage', '[Pipeline] { (Checkout)', ' > git rev-parse --resolve-git-dir', ' > git fetch --tags --force --progress', 'Checking out Revision a1b2c3d (origin/main)'] },
@@ -105,6 +108,7 @@ export function getConsole(jobName) {
   return out.join('\n') + '\n';
 }
 
+/** Selects the next configured mock build result for deterministic workflow testing. */
 function nextOutcome(number) {
   // Deterministic variety: roughly one in five triggered builds fails,
   // so the dashboard shows the occasional red after a live deploy.

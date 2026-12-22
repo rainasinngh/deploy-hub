@@ -1,3 +1,4 @@
+/** Formats a timestamp as a relative time label for the UI. */
 export function relativeTime(iso) {
   if (!iso) return '—';
   const then = new Date(iso).getTime();
@@ -15,6 +16,7 @@ export function relativeTime(iso) {
   return new Date(iso).toLocaleDateString();
 }
 
+/** Formats a duration in milliseconds as a compact human-readable value. */
 export function formatDuration(ms) {
   if (ms == null) return '—';
   const s = Math.round(ms / 1000);
@@ -24,10 +26,12 @@ export function formatDuration(ms) {
   return r ? `${m}m ${r}s` : `${m}m`;
 }
 
+/** Formats a timestamp as a relative time label for the UI. */
 export function absoluteTime(iso) {
   return iso ? new Date(iso).toLocaleString() : '—';
 }
 
+/** Converts a machine status or identifier into a readable UI label. */
 export function statusLabel(s) {
   return { success: 'Success', failed: 'Failed', running: 'Running', unknown: 'Not built' }[s] || s;
 }
@@ -40,6 +44,7 @@ export const STACK_LABELS = {
   docker: 'Docker',
 };
 
+/** Converts a machine status or identifier into a readable UI label. */
 export function stackLabel(s) {
   return STACK_LABELS[s] || s;
 }

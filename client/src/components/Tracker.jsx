@@ -1,6 +1,7 @@
 import { IconCheck, IconX } from '../lib/icons.jsx';
 import Spinner from './Spinner.jsx';
 
+/** Chooses the progress label displayed for the current onboarding state. */
 const stateText = (status) =>
   ({ pending: 'Waiting', manual: 'Approval required', running: 'In progress', done: 'Done', failed: 'Failed' }[status] || status);
 

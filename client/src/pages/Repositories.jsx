@@ -8,6 +8,7 @@ import Spinner from '../components/Spinner.jsx';
 import { IconAlert, IconCode, IconExternal, IconGitBranch, IconPlus, IconSearch } from '../lib/icons.jsx';
 import { stackLabel } from '../lib/format.js';
 
+/** Renders the repositories React component. */
 export default function Repositories() {
   const navigate = useNavigate();
   const projectsQ = usePolling(() => api.projects(), 15000);

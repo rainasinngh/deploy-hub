@@ -1,3 +1,4 @@
+/** Renders the empty state React component. */
 export default function EmptyState({ icon: Icon, title, children }) {
   return (
     <div className="center-state">

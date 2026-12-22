@@ -8,11 +8,12 @@ const SIGNALS = [
   { file: 'package.json', stack: 'nodejs' },
   { file: 'Dockerfile', stack: 'docker' },
 ];
-
 export const STACK_OPTIONS = ['php-laravel', 'nodejs', 'java', 'wordpress', 'docker'];
 
+/** Defines shared stack-detection defaults used when repository files are incomplete. */
 const base = (p) => String(p).split('/').pop();
 
+/** Infers the application stack from the repository’s detected files. */
 export function detectStack(files) {
   const names = new Set((files || []).map(base));
   const detectedFiles = [];

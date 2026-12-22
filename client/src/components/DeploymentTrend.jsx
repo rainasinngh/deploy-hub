@@ -1,10 +1,12 @@
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 
+/** Converts an ISO date into the short category label used on the trend axis. */
 function dayKey(date) {
   const d = new Date(date);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+/** Groups deployment records by date and counts successful and failed runs. */
 function buildTrend(deployments) {
   const days = Array.from({ length: 7 }, (_, i) => {
     const d = new Date();
@@ -23,6 +25,7 @@ function buildTrend(deployments) {
   return days;
 }
 
+/** Renders the deployment trend React component. */
 export default function DeploymentTrend({ deployments }) {
   const trend = buildTrend(deployments);
   return <div className="chart-wrap"><ResponsiveContainer width="100%" height="100%">

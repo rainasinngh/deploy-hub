@@ -10,19 +10,28 @@ export function createMemoryStore() {
   let deployments = seedDeployments(projects).map((d) => ({ id: randomUUID(), ...d }));
   const onboardings = new Map();
 
+  /** Returns a deep copy so callers cannot mutate the in-memory store directly. */
   const clone = (v) => (v == null ? v : structuredClone(v));
 
   return {
     kind: 'memory',
 
+    /** Reports that the in-memory store is available. */
+    async health() {
+      return true;
+    },
+
+    /** Returns all stored projects with their environments. */
     async listProjects() {
       return clone(projects);
     },
 
+    /** Returns one project and its environments, or null when absent. */
     async getProject(id) {
       return clone(projects.find((p) => p.id === id) || null);
     },
 
+    /** Creates a project record and its initial environment records. */
     async createProject(data) {
       const project = {
         id: randomUUID(),
@@ -45,6 +54,7 @@ export function createMemoryStore() {
       return clone(project);
     },
 
+    /** Adds environments to an existing project. */
     async addProjectEnvironments(id, environments) {
       const project = projects.find((p) => p.id === id);
       if (!project) return null;
@@ -55,6 +65,7 @@ export function createMemoryStore() {
       return clone(project);
     },
 
+    /** Updates a project’s last-deployment metadata. */
     async setProjectDeployMeta(id, { by, at }) {
       const p = projects.find((x) => x.id === id);
       if (p) {
@@ -64,32 +75,38 @@ export function createMemoryStore() {
       return clone(p || null);
     },
 
+    /** Returns the configured VM inventory. */
     async listVms() {
       return clone(vms);
     },
 
+    /** Returns a VM by ID, or null when absent. */
     async getVm(id) {
       return clone(vms.find((v) => v.id === id) || null);
     },
 
+    /** Adds a VM to the configured inventory. */
     async createVm(data) {
       const vm = { id: `vm-${randomUUID()}`, status: 'available', ...data };
       vms = [...vms, vm];
       return clone(vm);
     },
 
+    /** Updates a VM’s availability status. */
     async setVmStatus(id, status) {
       const v = vms.find((x) => x.id === id);
       if (v) v.status = status;
       return clone(v || null);
     },
 
+    /** Stores a deployment result for later history and analytics. */
     async recordDeployment(d) {
       const row = { id: randomUUID(), ...d };
       deployments = [row, ...deployments].slice(0, 500);
       return clone(row);
     },
 
+    /** Returns deployment records, optionally filtered by project or date. */
     async listDeployments({ projectId, todayOnly } = {}) {
       let rows = deployments;
       if (projectId) rows = rows.filter((d) => d.projectId === projectId);
@@ -101,16 +118,19 @@ export function createMemoryStore() {
       return clone(rows);
     },
 
+    /** Stores an onboarding request with its current progress state. */
     async createOnboarding(rec) {
       const row = { id: randomUUID(), createdAt: new Date().toISOString(), ...rec };
       onboardings.set(row.id, row);
       return clone(row);
     },
 
+    /** Returns a stored onboarding request by ID. */
     async getOnboarding(id) {
       return clone(onboardings.get(id) || null);
     },
 
+    /** Applies a partial update to an onboarding request. */
     async updateOnboarding(id, patch) {
       const row = onboardings.get(id);
       if (!row) return null;

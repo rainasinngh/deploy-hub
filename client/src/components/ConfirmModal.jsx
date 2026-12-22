@@ -1,3 +1,4 @@
+/** Renders the confirm modal React component. */
 export default function ConfirmModal({
   open,
   title,

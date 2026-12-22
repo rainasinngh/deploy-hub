@@ -15,6 +15,7 @@ const groups = [
   ] },
 ];
 
+/** Renders the sidebar React component. */
 export default function Sidebar({ onNavigate, collapsed, onToggleCollapse }) {
   return (
     <aside className="sidebar">

@@ -11,6 +11,7 @@ import { formatDuration, statusLabel } from '../lib/format.js';
 
 const POLL_MS = 5000;
 
+/** Assigns a visual level to a log line based on common severity words. */
 function classifyLine(line) {
   if (/^Finished: SUCCESS/.test(line) || /Health check: OK|passed|succeeded/i.test(line)) return 'ln-ok';
   if (/^Finished: FAILURE|ERROR|failed|non-zero/i.test(line)) return 'ln-err';
@@ -20,6 +21,7 @@ function classifyLine(line) {
   return '';
 }
 
+/** Renders the logs React component. */
 export default function Logs() {
   const { projectId, env } = useParams();
   const navigate = useNavigate();
@@ -56,6 +58,7 @@ export default function Logs() {
     }
   }, [data]);
 
+  /** Requests another Jenkins build for the project environment shown in the logs. */
   async function retrigger() {
     try {
       const res = await api.deploy(projectId, env);
@@ -66,7 +69,6 @@ export default function Logs() {
       toast.error('Trigger failed', e.message);
     }
   }
-
   const status = data?.status || 'unknown';
   const lines = (data?.consoleText || '').split('\n');
 

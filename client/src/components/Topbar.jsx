@@ -1,3 +1,4 @@
+/** Renders the topbar React component. */
 export default function Topbar({ title, subtitle, right }) {
   return (
     <header className="topbar">

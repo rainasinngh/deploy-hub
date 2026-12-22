@@ -22,6 +22,11 @@ async function main() {
     console.log('Applying schema…');
     await pool.query(schema);
 
+    if (process.env.SEED_SAMPLE_DATA !== 'true') {
+      console.log('Schema applied. Sample data seeding is disabled.');
+      return;
+    }
+
     const { rows: existing } = await pool.query('SELECT COUNT(*)::int AS n FROM projects');
     if (existing[0].n > 0) {
       console.log(`Projects table already has ${existing[0].n} rows — skipping data seed.`);

@@ -9,6 +9,7 @@ const accents = {
 };
 const ThemeContext = createContext(null);
 
+/** Loads saved appearance preferences and falls back to the default theme. */
 function readPreferences() {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY));
@@ -20,6 +21,7 @@ function readPreferences() {
   }
 }
 
+/** Applies and persists the selected theme and accent color. */
 export function ThemeProvider({ children }) {
   const [preferences, setPreferences] = useState(readPreferences);
   useEffect(() => {
@@ -27,7 +29,6 @@ export function ThemeProvider({ children }) {
     document.documentElement.dataset.accent = preferences.accent;
     localStorage.setItem(KEY, JSON.stringify(preferences));
   }, [preferences]);
-
   const value = useMemo(() => ({
     ...preferences,
     accents,
@@ -38,6 +39,7 @@ export function ThemeProvider({ children }) {
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }
 
+/** Returns the theme controls from the nearest ThemeProvider. */
 export function useTheme() {
   const context = useContext(ThemeContext);
   if (!context) throw new Error('useTheme must be used within ThemeProvider');

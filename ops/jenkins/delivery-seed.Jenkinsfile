@@ -1,4 +1,5 @@
 pipeline {
+    // Seed jobs may run on any available Delivery Jenkins controller agent.
     agent any
 
     options {
@@ -17,6 +18,7 @@ pipeline {
         stage('Validate request') {
             steps {
                 script {
+                    // Fail before generating jobs when the payload or repository credential is incomplete.
                     if (!params.REQUEST_JSON?.trim() || params.REQUEST_JSON.trim() == '{}') {
                         error('REQUEST_JSON is required.')
                     }
@@ -34,6 +36,7 @@ pipeline {
         stage('Create application jobs') {
             steps {
                 checkout scm
+                // Job DSL translates each requested environment into a Bitbucket-backed pipeline job.
                 jobDsl(
                     targets: 'ops/jenkins/dsl/DeliveryJobs.groovy',
                     additionalParameters: [

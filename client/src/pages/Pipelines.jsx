@@ -11,6 +11,7 @@ import StatusPill from '../components/StatusPill.jsx';
 import { IconAlert, IconDeploy, IconGitBranch, IconLogs, IconRefresh, IconSearch } from '../lib/icons.jsx';
 import { formatDuration, relativeTime } from '../lib/format.js';
 
+/** Renders the pipelines React component. */
 export default function Pipelines() {
   const toast = useToast();
   const navigate = useNavigate();
@@ -24,11 +25,17 @@ export default function Pipelines() {
     const text = `${project.name} ${project.bitbucketRepo || ''} ${env.name} ${env.jobName}`.toLowerCase();
     return text.includes(query.toLowerCase()) && (statusFilter === 'all' || env.status === statusFilter);
   }), [projects, query, statusFilter]);
+
+  /** Opens the confirmation dialog for deploying the chosen project environment. */
   async function deploy(project, environment) {
     try { const result = await api.deploy(project.id, environment); toast.success('Build started', `${project.name} · ${environment} · #${result.buildNumber ?? '—'}`); projectsQ.refetch(); }
     catch (error) { toast.error('Could not start build', error.message); }
   }
+
+  /** Opens the deploy confirmation dialog for the selected pipeline environment. */
   function requestDeploy(project, env) { if (env.toUpperCase().includes('PROD')) setPending({ project, env }); else deploy(project, env); }
+
+  /** Sends the confirmed deployment request for this pipeline. */
   const confirmDeploy = () => { const value = pending; setPending(null); if (value) deploy(value.project, value.env); };
   const selectedProject = searchParams.get('project');
   return <>

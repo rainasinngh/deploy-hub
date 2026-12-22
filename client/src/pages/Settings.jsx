@@ -35,6 +35,7 @@ const META = {
 };
 const ORDER = ['setupJenkins', 'deliveryJenkins', 'bitbucket', 'database'];
 
+/** Renders the detail row React component. */
 function DetailRow({ label, value, mono }) {
   return (
     <div className="flex-between" style={{ padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
@@ -46,12 +47,12 @@ function DetailRow({ label, value, mono }) {
   );
 }
 
+/** Renders the settings React component. */
 export default function Settings() {
   const theme = useTheme();
   const configQ = usePolling(() => api.config(), 0);
   const cfg = configQ.data;
   const integrations = cfg?.integrations;
-
   const anyMock =
     integrations && ORDER.some((k) => integrations[k]?.mode === 'mock');
   const allLive =
