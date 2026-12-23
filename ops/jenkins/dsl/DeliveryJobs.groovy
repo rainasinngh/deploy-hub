@@ -37,7 +37,7 @@ environments.each { target ->
     if (!(envName in ['QA', 'UAT', 'PROD', 'QA-SAAS'])) {
         throw new IllegalArgumentException("Unsupported environment '${envName}'.")
     }
-    if (!branchName || branchName.startsWith('-') || branchName.contains('..') || !(branchName ==~ /[A-Za-z0-9_./-]{1,200}/)) {
+    if (!branchName || branchName.startsWith('-') || branchName.contains('..') || !(branchName ==~ '[A-Za-z0-9_./-]{1,200}')) {
         throw new IllegalArgumentException("Invalid Git branch for ${envName}.")
     }
     def projectSlug = slug(project.name)

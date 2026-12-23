@@ -182,7 +182,7 @@ def runAnsible(Map target, Map inputVars, Map vmCredentialMap, String playbook) 
 // Commit DeployHub's generated pipeline configuration to the selected Bitbucket branch.
 def publishGeneratedFiles(Map request, Map target, String bitbucketCredentialId) {
     def branchName = target.branch?.toString()
-    if (!branchName || branchName.startsWith('-') || branchName.contains('..') || !(branchName ==~ /[A-Za-z0-9_./-]{1,200}/)) {
+    if (!branchName || branchName.startsWith('-') || branchName.contains('..') || !(branchName ==~ '[A-Za-z0-9_./-]{1,200}')) {
         error("Invalid deployment branch for ${target.name}.")
     }
     def repoUrl = request.project.repoUrl.toString()
