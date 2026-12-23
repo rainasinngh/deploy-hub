@@ -38,3 +38,28 @@ pipelineJob('setup-trigger') {
         }
     }
 }
+
+// Bootstrap the downstream Job DSL seed on the same Jenkins controller.
+// This keeps a one-script seed job sufficient for the single-controller setup.
+pipelineJob('deployhub-delivery-seed') {
+    description('Creates or updates per-application environment jobs from a DeployHub request.')
+    parameters {
+        textParam('REQUEST_JSON', '{}', 'Authoritative onboarding request JSON')
+        stringParam('BITBUCKET_CREDENTIAL_ID', '', 'Jenkins credential id for application repositories')
+    }
+    definition {
+        cpsScm {
+            scm {
+                git {
+                    remote {
+                        url(repoUrl)
+                        if (repoCredentialId) credentials(repoCredentialId)
+                    }
+                    branch(repoBranch)
+                }
+            }
+            scriptPath('ops/jenkins/delivery-seed.Jenkinsfile')
+            lightweight(true)
+        }
+    }
+}

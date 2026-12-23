@@ -104,6 +104,8 @@ export default function Onboard() {
           buildProfile: env.buildProfile || 'prod',
           projectSubdir: env.projectSubdir || '.',
           phpVersion: env.phpVersion || '8.2',
+          requiresAppEnv: Boolean(env.requiresAppEnv),
+          requiresDockerEnv: Boolean(env.requiresDockerEnv),
           // Secrets deliberately are not included in persisted onboarding data.
           appEnvContent: '',
           dockerEnvContent: '',
@@ -330,9 +332,11 @@ export default function Onboard() {
     return true;
   });
   const variablesReady = envArray().every((e) => {
-    if (stack === 'php-laravel' && !environmentOptions[e.name]?.appEnvContent?.trim()) return false;
-    if (deployMode === 'dockerized' && stack === 'php-laravel' && !environmentOptions[e.name]?.dockerEnvContent?.trim()) return false;
-    if (deployMode === 'dockerized' && stack === 'java' && !environmentOptions[e.name]?.dockerEnvContent?.trim()) return false;
+    const options = environmentOptions[e.name] || {};
+    if ((options.requiresAppEnv || stack === 'php-laravel') && !options.appEnvContent?.trim()) return false;
+    if ((options.requiresDockerEnv
+      || (deployMode === 'dockerized' && ['php-laravel', 'java'].includes(stack)))
+      && !options.dockerEnvContent?.trim()) return false;
     return true;
   });
   const canLeave = [
@@ -432,6 +436,9 @@ export default function Onboard() {
               )}
               {progress?.status === 'running' && progress.monitorError && (
                 <div className="hint mt-16">Jenkins status check issue: {progress.monitorError}. DeployHub is retrying the status check.</div>
+              )}
+              {progress?.status === 'running' && progress.setupQueueMessage && (
+                <div className="hint mt-16">Jenkins queue: {progress.setupQueueMessage}</div>
               )}
             </section>
             <aside className="onboard-rail card card-pad">
@@ -681,12 +688,12 @@ export default function Onboard() {
                     <section className="card card-pad" key={environment.name}>
                       <div className="choice-title">{environment.name} · {vmName(environment.vmId)}</div>
                       <div className="field mt-16">
-                        <label className="label">Application .env</label>
+                        <label className="label">Application .env{environmentOptions[environment.name]?.requiresAppEnv ? ' · required for retry' : ''}</label>
                         <textarea className="input env-editor" rows="7" spellCheck="false" autoComplete="off" value={environmentOptions[environment.name]?.appEnvContent || ''} onChange={(e) => updateEnvironment(environment.name, { appEnvContent: e.target.value })} placeholder={'APP_ENV=production\nDATABASE_URL=…\nAPI_KEY=…'} />
                         <div className="hint">Written to the app directory with owner-only permissions. Required for Laravel.</div>
                       </div>
                       {deployMode === 'dockerized' && <div className="field mt-16">
-                        <label className="label">Docker Compose .docker.env</label>
+                        <label className="label">Docker Compose .docker.env{environmentOptions[environment.name]?.requiresDockerEnv ? ' · required for retry' : ''}</label>
                         <textarea className="input env-editor" rows="6" spellCheck="false" autoComplete="off" value={environmentOptions[environment.name]?.dockerEnvContent || ''} onChange={(e) => updateEnvironment(environment.name, { dockerEnvContent: e.target.value })} placeholder={'APP_IMAGE=my-app:latest\nHOST_PORT=3000'} />
                         <div className="hint">Used by docker-compose.yml for image names, ports, and container settings. Required for Dockerized Java.</div>
                       </div>}

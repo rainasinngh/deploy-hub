@@ -7,7 +7,7 @@
   block:
     - name: Build docker-containers
       ansible.builtin.command:
-        cmd: docker-compose up -d --build
+        cmd: docker-compose --env-file .docker.env up -d --build --remove-orphans
       become: true
       args:
         chdir: /var/www/html/{{ ENV }}/{{ project_name }}

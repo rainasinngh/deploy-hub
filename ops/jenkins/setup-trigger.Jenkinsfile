@@ -3,10 +3,6 @@ import groovy.json.JsonSlurperClassic
 
 // Resolve the Jenkins credential used to authenticate status callbacks to DeployHub.
 def callbackCredentialId() { env.DEPLOYHUB_CALLBACK_CREDENTIAL_ID ?: 'deployhub-callback-token' }
-// Resolve the Jenkins credential containing the VM ID to SSH credential mapping.
-def vmMapCredentialId() { env.DEPLOYHUB_VM_CREDENTIAL_MAP_CREDENTIAL_ID ?: 'deployhub-vm-credential-map' }
-// Resolve the Jenkins credential used to call Delivery Jenkins.
-def deliveryCredentialId() { env.DEPLOYHUB_DELIVERY_JENKINS_CREDENTIAL_ID ?: 'deployhub-delivery-controller' }
 // Configure how long setup waits for a target Jenkins agent to come online.
 def agentWaitMinutes() { (env.DEPLOYHUB_AGENT_WAIT_MINUTES ?: '30') as Integer }
 
@@ -20,124 +16,41 @@ def reportStep(String requestId, String step, String status, String message = ''
     if (status == 'running') env.DEPLOYHUB_ACTIVE_STEP = step
     if (!params.DEPLOYHUB_BASE_URL?.trim()) return
     def body = JsonOutput.toJson([step: step, status: status, message: message.take(500), buildUrl: env.BUILD_URL])
+    def callbackUrl = "${params.DEPLOYHUB_BASE_URL.replaceAll('/+$', '')}/api/onboard/${requestId}/events"
     withCredentials([string(credentialsId: callbackCredentialId(), variable: 'DEPLOYHUB_CALLBACK_SECRET')]) {
-        httpRequest(
-            httpMode: 'POST',
-            url: "${params.DEPLOYHUB_BASE_URL.replaceAll('/+$', '')}/api/onboard/${requestId}/events",
-            contentType: 'APPLICATION_JSON',
-            requestBody: body,
-            customHeaders: [[name: 'X-DeployHub-Callback-Token', value: env.DEPLOYHUB_CALLBACK_SECRET, maskValue: true]],
-            validResponseCodes: '200:299',
-            quiet: true
-        )
+        withEnv(["DEPLOYHUB_CALLBACK_URL=${callbackUrl}", "DEPLOYHUB_CALLBACK_JSON=${body}"]) {
+            sh '''
+                set +x
+                curl --fail --silent --show-error --max-time 15 \\
+                  --request POST \\
+                  --header 'Content-Type: application/json' \\
+                  --header "X-DeployHub-Callback-Token: $DEPLOYHUB_CALLBACK_SECRET" \\
+                  --data "$DEPLOYHUB_CALLBACK_JSON" \\
+                  "$DEPLOYHUB_CALLBACK_URL" >/dev/null
+            '''
+        }
     }
     if (status in ['done', 'failed']) env.DEPLOYHUB_ACTIVE_STEP = ''
 }
 
-// Make an authenticated request to Delivery Jenkins, adding CSRF handling to POSTs.
-def deliveryRequest(String url, String method = 'GET', String body = null) {
-    def args = [
-        httpMode: method,
-        url: url,
-        authentication: deliveryCredentialId(),
-        validResponseCodes: '200:299',
-        quiet: true,
-        consoleLogResponseBody: false
-    ]
-    if (method == 'POST') {
-        args.useCrumb = true
-        args.contentType = 'APPLICATION_FORM'
-        args.requestBody = body ?: ''
-    }
-    httpRequest(args)
-}
-
-// Parse a JSON response from Delivery Jenkins, using an empty object for no body.
-def deliveryJson(String url) {
-    new JsonSlurperClassic().parseText(deliveryRequest(url).content ?: '{}')
-}
-
-// Poll a Jenkins queue item until it starts, is cancelled, or exceeds the timeout.
-def waitForQueueItem(String queueUrl, String deliveryBase) {
-    def apiUrl = queueUrl.endsWith('/') ? "${queueUrl}api/json" : "${queueUrl}/api/json"
-    def deadline = System.currentTimeMillis() + 15 * 60 * 1000
-    while (System.currentTimeMillis() < deadline) {
-        def item = deliveryJson(apiUrl)
-        if (item.cancelled) error("Delivery Jenkins cancelled queue item: ${item.why ?: 'no reason supplied'}")
-        if (item.executable?.url) return item.executable.url.toString()
-        sleep(time: 3, unit: 'SECONDS')
-    }
-    error("Timed out waiting for Delivery Jenkins queue item at ${deliveryBase}.")
-}
-
-// Poll a Delivery Jenkins build until it completes successfully or times out.
-def waitForBuild(String buildUrl) {
-    def apiUrl = "${buildUrl.replaceAll('/+$', '')}/api/json?tree=building,result,number"
-    def deadline = System.currentTimeMillis() + 60 * 60 * 1000
-    while (System.currentTimeMillis() < deadline) {
-        def build = deliveryJson(apiUrl)
-        if (!build.building) {
-            if (build.result != 'SUCCESS') error("Delivery Jenkins build #${build.number} ended with ${build.result ?: 'no result'}.")
-            return build
-        }
-        sleep(time: 5, unit: 'SECONDS')
-    }
-    error("Timed out waiting for Delivery Jenkins build at ${buildUrl}.")
-}
-
-// Remove only temporary credentials created for this onboarding request.
-def cleanupTemporaryCredentials(String requestJson) {
-    if (!requestJson?.trim()) return
-    def request = new JsonSlurperClassic().parseText(requestJson)
-    def prefix = "deployhub-${request.requestId?.toString()?.take(8)}-"
-    def ids = request.temporaryCredentialIds ?: []
-    ids.findAll { it?.toString()?.startsWith(prefix) && (it.toString() ==~ /[A-Za-z0-9_.-]{1,128}/) }.each { credentialId ->
-        try {
-            httpRequest(
-                httpMode: 'POST',
-                url: "${env.JENKINS_URL.replaceAll('/+$', '')}/credentials/store/system/domain/_/credential/${credentialId}/doDelete",
-                authentication: env.DEPLOYHUB_SETUP_CREDENTIALS_CREDENTIAL_ID ?: 'deployhub-setup-controller',
-                useCrumb: true,
-                validResponseCodes: '200:399',
-                quiet: true
-            )
-        } catch (Exception cleanupError) {
-            echo "Could not delete temporary Jenkins credential ${credentialId}; remove it from Manage Jenkins > Credentials."
+// Wait for the VM agent on this single Jenkins controller to run a no-op.
+def waitForAgent(String agentLabel) {
+    timeout(time: agentWaitMinutes(), unit: 'MINUTES') {
+        node(agentLabel) {
+            echo "Jenkins agent '${agentLabel}' is online."
         }
     }
 }
 
-// Wait until the requested VM label is online and available in Delivery Jenkins.
-def waitForAgent(String deliveryBase, String agentLabel) {
-    def url = "${deliveryBase.replaceAll('/+$', '')}/computer/api/json?tree=computer[displayName,offline,temporarilyOffline,assignedLabels[name]]"
-    def deadline = System.currentTimeMillis() + agentWaitMinutes() * 60 * 1000
-    while (System.currentTimeMillis() < deadline) {
-        def listing = deliveryJson(url)
-        def online = (listing.computer ?: []).any { node ->
-            def labels = (node.assignedLabels ?: []).collect { it.name?.toString() }
-            !node.offline && !node.temporarilyOffline && (node.displayName == agentLabel || labels.contains(agentLabel))
-        }
-        if (online) return
-        sleep(time: 15, unit: 'SECONDS')
-    }
-    error("Jenkins agent '${agentLabel}' did not become online within ${agentWaitMinutes()} minutes.")
-}
-
-// Queue a Delivery Jenkins job and wait for its resulting build to finish.
-def triggerAndWait(String deliveryBase, String folderName, String jobName) {
-    def url = "${deliveryBase.replaceAll('/+$', '')}/job/${folderName}/job/${jobName}/build"
-    def response = deliveryRequest(url, 'POST')
-    def location = response.headers.find { it.name?.equalsIgnoreCase('Location') }?.value
-    if (!location) error("Delivery Jenkins did not return a queue URL for ${folderName}/${jobName}.")
-    def queueUrl = location.startsWith('http') ? location : "${deliveryBase.replaceAll('/+$', '')}${location}"
-    def buildUrl = waitForQueueItem(queueUrl, deliveryBase)
-    waitForBuild(buildUrl)
+// Start an application environment pipeline on this single Jenkins controller.
+def triggerAndWait(String folderName, String jobName) {
+    build job: "${folderName}/${jobName}", wait: true, propagate: true
 }
 
 // Run the requested Ansible playbook against one VM using temporary inventory and vars.
-def runAnsible(Map target, Map inputVars, Map vmCredentialMap, String playbook) {
-    def credential = vmCredentialMap[target.vmId]?.toString()
-    if (!credential) error("No SSH credential mapping exists for VM '${target.vmId}' in Jenkins credential '${vmMapCredentialId()}'.")
+def runAnsible(Map target, Map inputVars, String playbook) {
+    def credential = target.agentLabel?.toString()?.trim()
+    if (!credential) error("No Jenkins SSH credential id/agent label was supplied for VM '${target.vmId}'.")
 
     def envKey = target.name.toString().toLowerCase().replace('-', '_')
     def stem = "deployhub-${target.vmId}-${envKey}"
@@ -224,6 +137,7 @@ def publishGeneratedFiles(Map request, Map target, String bitbucketCredentialId)
                       git push origin "HEAD:$DEPLOYHUB_BRANCH"
                     fi
                 '''
+            }
         }
         return pwd()
     }
@@ -231,6 +145,10 @@ def publishGeneratedFiles(Map request, Map target, String bitbucketCredentialId)
 
 pipeline {
     agent { label 'deployhub-ansible' }
+
+    environment {
+        DEPLOYHUB_ACTIVE_STEP = 'setup'
+    }
 
     options {
         timestamps()
@@ -254,12 +172,13 @@ pipeline {
         stage('Validate request') {
             steps {
                 script {
+                    if (params.DEPLOYHUB_REQUEST_ID?.trim()) {
+                        reportStep(params.DEPLOYHUB_REQUEST_ID, 'setup', 'running', 'Setup Jenkins started validating the request.')
+                    }
                     if (!params.DEPLOYHUB_REQUEST_ID?.trim() || !params.REQUEST_JSON?.trim() || params.REQUEST_JSON.trim() == '{}') {
                         error('DeployHub request id and REQUEST_JSON are required.')
                     }
                     if (!params.BITBUCKET_CREDENTIAL_ID?.trim()) error('BITBUCKET_CREDENTIAL_ID is required for private Bitbucket repositories.')
-                    def deliveryUrl = env.DEPLOYHUB_DELIVERY_JENKINS_URL?.trim() ?: params.DELIVERY_JENKINS_URL?.trim()
-                    if (!deliveryUrl) error('Set DELIVERY_JENKINS_URL in DeployHub or DEPLOYHUB_DELIVERY_JENKINS_URL in Setup Jenkins.')
                     if (!(params.BITBUCKET_CREDENTIAL_ID ==~ /[A-Za-z0-9_.-]{1,128}/)) error('BITBUCKET_CREDENTIAL_ID contains unsupported characters.')
 
                     def request = new JsonSlurperClassic().parseText(params.REQUEST_JSON)
@@ -268,13 +187,8 @@ pipeline {
                     if (request.project.stack == 'docker') error('Generic Docker deployments need a dedicated Ansible role before they can run live.')
                     if (!(request.project.stack in ['php-laravel', 'nodejs', 'java', 'wordpress'])) error("Unsupported live stack '${request.project.stack}'.")
 
-                    def vmMapText = withCredentials([file(credentialsId: vmMapCredentialId(), variable: 'DEPLOYHUB_VM_MAP_FILE')]) {
-                        readFile(env.DEPLOYHUB_VM_MAP_FILE)
-                    }
-                    def vmCredentialMap = new JsonSlurperClassic().parseText(vmMapText)
                     env.DEPLOYHUB_REQUEST_ID = params.DEPLOYHUB_REQUEST_ID
                     env.DEPLOYHUB_FOLDER = slug(request.project.name.toString())
-                    env.DEPLOYHUB_DELIVERY_BASE = deliveryUrl.replaceAll('/+$', '')
                     currentBuild.description = "${request.project.name} · ${request.environments.collect { it.name }.join(', ')}"
                     reportStep(params.DEPLOYHUB_REQUEST_ID, 'repo', 'running', 'Publishing generated Jenkins configuration to application branches.')
 
@@ -282,11 +196,10 @@ pipeline {
                     request.environments.each { target ->
                         if (!(target.name in ['QA', 'UAT', 'PROD', 'QA-SAAS'])) error("Unsupported environment '${target.name}'.")
                         if (!target.host || !target.vmId || !target.agentLabel || !target.ansibleVars) error("Environment ${target.name} is missing VM or Ansible details.")
-                        if (!vmCredentialMap[target.vmId]) error("No SSH credential mapping exists for VM '${target.vmId}'.")
+                        if (!target.agentLabel?.toString()?.trim()) error("Environment ${target.name} must include its Jenkins agent label and matching SSH credential id.")
                         sourcePaths[target.name.toString()] = publishGeneratedFiles(request, target, params.BITBUCKET_CREDENTIAL_ID)
                     }
                     env.DEPLOYHUB_SOURCE_PATHS = JsonOutput.toJson(sourcePaths)
-                    env.DEPLOYHUB_VM_CREDENTIAL_MAP = JsonOutput.toJson(vmCredentialMap)
                     reportStep(params.DEPLOYHUB_REQUEST_ID, 'repo', 'done', 'Generated Jenkinsfile and project configuration are committed to the selected branches.')
                 }
             }
@@ -296,48 +209,46 @@ pipeline {
             steps {
                 script {
                     def request = new JsonSlurperClassic().parseText(params.REQUEST_JSON)
-                    def vmCredentialMap = new JsonSlurperClassic().parseText(env.DEPLOYHUB_VM_CREDENTIAL_MAP)
                     def sourcePaths = new JsonSlurperClassic().parseText(env.DEPLOYHUB_SOURCE_PATHS)
                     reportStep(params.DEPLOYHUB_REQUEST_ID, 'vm', 'running', 'Running Ansible for selected target environments.')
                     request.environments.each { target ->
                         def vars = new LinkedHashMap(target.ansibleVars as Map)
                         vars.deployment_source_path = sourcePaths[target.name.toString()]
-                        runAnsible(target, vars, vmCredentialMap, 'project-setup.yml')
+                        runAnsible(target, vars, 'project-setup.yml')
                     }
                     reportStep(params.DEPLOYHUB_REQUEST_ID, 'vm', 'done', 'Ansible completed for all selected environments.')
                 }
             }
         }
 
-        stage('Wait for Delivery Jenkins agents') {
+        stage('Wait for target VM agents') {
             steps {
                 script {
                     def request = new JsonSlurperClassic().parseText(params.REQUEST_JSON)
-                    reportStep(params.DEPLOYHUB_REQUEST_ID, 'agent', 'running', 'Waiting for target VM agents in Delivery Jenkins.')
+                    reportStep(params.DEPLOYHUB_REQUEST_ID, 'agent', 'running', 'Waiting for target VM agents on this Jenkins controller.')
                     request.environments.each { target ->
                         if (target.vmSetup == 'new') {
-                            input message: "Register '${target.agentLabel}' as a Delivery Jenkins SSH agent for ${target.host}, then continue.", ok: 'Agent registered'
+                            input message: "Register '${target.agentLabel}' as a Jenkins SSH agent for ${target.host}, then continue.", ok: 'Agent registered'
                         }
-                        waitForAgent(env.DEPLOYHUB_DELIVERY_BASE, target.agentLabel.toString())
+                        waitForAgent(target.agentLabel.toString())
                     }
-                    reportStep(params.DEPLOYHUB_REQUEST_ID, 'agent', 'done', 'All selected Delivery Jenkins agents are online.')
+                    reportStep(params.DEPLOYHUB_REQUEST_ID, 'agent', 'done', 'All selected target VM agents are online.')
                 }
             }
         }
 
-        stage('Create Delivery Jenkins jobs') {
+        stage('Create application Jenkins jobs') {
             steps {
                 script {
-                    def requestBody = 'REQUEST_JSON=' + java.net.URLEncoder.encode(params.REQUEST_JSON, 'UTF-8') +
-                        '&BITBUCKET_CREDENTIAL_ID=' + java.net.URLEncoder.encode(params.BITBUCKET_CREDENTIAL_ID, 'UTF-8')
-                    reportStep(params.DEPLOYHUB_REQUEST_ID, 'pipeline', 'running', 'Sending the request to the Delivery Jenkins Job DSL seed job.')
-                    def response = deliveryRequest("${env.DEPLOYHUB_DELIVERY_BASE}/job/deployhub-delivery-seed/buildWithParameters", 'POST', requestBody)
-                    def location = response.headers.find { it.name?.equalsIgnoreCase('Location') }?.value
-                    if (!location) error('Delivery Jenkins did not return a queue URL for deployhub-delivery-seed.')
-                    def queueUrl = location.startsWith('http') ? location : "${env.DEPLOYHUB_DELIVERY_BASE}${location}"
-                    def seedBuild = waitForQueueItem(queueUrl, env.DEPLOYHUB_DELIVERY_BASE)
-                    waitForBuild(seedBuild)
-                    reportStep(params.DEPLOYHUB_REQUEST_ID, 'pipeline', 'done', 'Delivery Jenkins application jobs are configured.')
+                    reportStep(params.DEPLOYHUB_REQUEST_ID, 'pipeline', 'running', 'Creating application jobs on this Jenkins controller.')
+                    build job: 'deployhub-delivery-seed',
+                        parameters: [
+                            text(name: 'REQUEST_JSON', value: params.REQUEST_JSON),
+                            string(name: 'BITBUCKET_CREDENTIAL_ID', value: params.BITBUCKET_CREDENTIAL_ID)
+                        ],
+                        wait: true,
+                        propagate: true
+                    reportStep(params.DEPLOYHUB_REQUEST_ID, 'pipeline', 'done', 'Application Jenkins jobs are configured.')
                 }
             }
         }
@@ -346,10 +257,10 @@ pipeline {
             steps {
                 script {
                     def request = new JsonSlurperClassic().parseText(params.REQUEST_JSON)
-                    reportStep(params.DEPLOYHUB_REQUEST_ID, 'deploy', 'running', 'Triggering the first Delivery Jenkins build for each environment.')
+                    reportStep(params.DEPLOYHUB_REQUEST_ID, 'deploy', 'running', 'Triggering the first application build for each environment.')
                     request.environments.each { target ->
                         def name = "${env.DEPLOYHUB_FOLDER}-${target.name}"
-                        triggerAndWait(env.DEPLOYHUB_DELIVERY_BASE, env.DEPLOYHUB_FOLDER, name)
+                        triggerAndWait(env.DEPLOYHUB_FOLDER, name)
                     }
                     reportStep(params.DEPLOYHUB_REQUEST_ID, 'deploy', 'done', 'All first deployment builds completed successfully.')
                 }
@@ -360,10 +271,9 @@ pipeline {
             steps {
                 script {
                     def request = new JsonSlurperClassic().parseText(params.REQUEST_JSON)
-                    def vmCredentialMap = new JsonSlurperClassic().parseText(env.DEPLOYHUB_VM_CREDENTIAL_MAP)
                     reportStep(params.DEPLOYHUB_REQUEST_ID, 'verify', 'running', 'Checking each application virtual host from its target VM.')
                     request.environments.each { target ->
-                        runAnsible(target, new LinkedHashMap(target.ansibleVars as Map), vmCredentialMap, 'verify-http.yml')
+                        runAnsible(target, new LinkedHashMap(target.ansibleVars as Map), 'verify-http.yml')
                     }
                     reportStep(params.DEPLOYHUB_REQUEST_ID, 'verify', 'done', 'Every target returned HTTP 200 for its application virtual host.')
                 }
@@ -383,11 +293,6 @@ pipeline {
                         echo 'Could not send failure status to DeployHub. Check the callback credential and API URL.'
                     }
                 }
-            }
-        }
-        always {
-            script {
-                cleanupTemporaryCredentials(params.REQUEST_JSON)
             }
         }
     }

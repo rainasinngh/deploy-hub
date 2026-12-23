@@ -19,7 +19,7 @@ const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 // Visible pacing for the progress tracker in mock mode; live mode is
 // paced by real API latency plus a small floor.
 const STEP_DELAY = jenkins.isSetupMock ? 1400 : 400;
-const CALLBACK_STEPS = new Set(['vm', 'agent', 'repo', 'pipeline', 'deploy', 'verify']);
+const CALLBACK_STEPS = new Set(['setup', 'vm', 'agent', 'repo', 'pipeline', 'deploy', 'verify']);
 const progressChecks = new Map();
 
 /** Compares the Jenkins callback token without leaking timing information. */
@@ -295,6 +295,26 @@ async function validateProvisionRequest(cfg) {
   if (!jenkins.isSetupMock && (!config.jenkins.deployHubUrl || !config.jenkins.callbackToken)) {
     throw unavailableError('Live setup requires DEPLOYHUB_PUBLIC_URL and DEPLOYHUB_CALLBACK_TOKEN so Jenkins can report progress.');
   }
+  if (!jenkins.isSetupMock) {
+    try {
+      const existingAgentLabels = cfg.environments
+        .filter((environment) => environment.vmSetup === 'existing')
+        .map((environment) => environment.agentLabel || environment.vmName)
+        .filter(Boolean);
+      const requiredCredentials = [
+        { id: config.bitbucket.jenkinsCredentialId, type: 'usernamePassword' },
+        ...cfg.environments.map((environment) => ({ id: environment.agentLabel || environment.vmName, type: 'ssh' })),
+      ];
+      await jenkins.checkSetupPrerequisites({
+        requiredLabels: ['deployhub-ansible', ...existingAgentLabels],
+        requiredCredentials,
+        requiredJobs: ['setup-trigger', 'deployhub-delivery-seed'],
+      });
+    } catch (err) {
+      logger.warn({ operation: cfg.operation, error: err.message }, 'setup agent preflight failed');
+      throw unavailableError(err.message);
+    }
+  }
   await validateRepositoryDeploymentFiles(cfg);
 }
 
@@ -330,7 +350,14 @@ async function setStep(id, key, patch) {
 /** Marks the active onboarding step failed and removes its temporary Jenkins files. */
 async function failOnboarding(id, message, buildUrl) {
   const rec = await store.getOnboarding(id);
-  if (!rec || ['done', 'failed'].includes(rec.status)) return rec;
+  if (!rec) return rec;
+  // A Jenkins callback can mark the record failed before the API's build poller
+  // observes the result. Always clean temporary credentials, even in that race.
+  if (rec.status === 'done') return rec;
+  if (rec.status === 'failed') {
+    await cleanupTemporaryCredentials(id, rec.temporaryCredentialIds || []);
+    return rec;
+  }
   let activeStep = rec.steps.find((step) => step.status === 'running') || rec.steps.find((step) => step.key === 'vm');
   let steps = rec.steps.map((step) => step.key === activeStep?.key
     ? { ...step, status: 'failed', error: message }
@@ -355,9 +382,20 @@ async function failOnboarding(id, message, buildUrl) {
     ...(buildUrl ? { setupBuildUrl: buildUrl } : {}),
   });
   logger.error({ requestId: id, failedStep: activeStep?.key || null, error: message, jenkinsBuildUrl: buildUrl || rec.setupBuildUrl || null }, 'onboarding setup failed');
-  const credentialIds = rec.temporaryCredentialIds || [];
-  await Promise.allSettled(credentialIds.map((credentialId) => jenkins.deleteSetupCredential(credentialId)));
+  await cleanupTemporaryCredentials(id, rec.temporaryCredentialIds || []);
   return failed;
+}
+
+/** Removes onboarding-only environment files from Jenkins after the attempt ends. */
+async function cleanupTemporaryCredentials(requestId, credentialIds) {
+  if (!credentialIds.length) return;
+  const results = await Promise.allSettled(credentialIds.map((credentialId) => jenkins.deleteSetupCredential(credentialId)));
+  const failedCount = results.filter((result) => result.status === 'rejected').length;
+  if (failedCount) {
+    logger.warn({ requestId, failedCount }, 'could not remove all temporary Jenkins environment credentials');
+    return;
+  }
+  await store.updateOnboarding(requestId, { temporaryCredentialIds: [] });
 }
 
 /** Corrects old tracker records that called a pre-pipeline Jenkins error a VM failure. */
@@ -391,6 +429,9 @@ async function reconcileSetupExecution(rec) {
   progressChecks.set(rec.id, Date.now());
   try {
     const execution = await jenkins.getSetupExecution(rec.setupQueueUrl, rec.setupBuildUrl, rec.id);
+    if (execution.message && execution.message !== rec.setupQueueMessage) {
+      await store.updateOnboarding(rec.id, { setupQueueMessage: execution.message });
+    }
     if (execution.buildUrl && execution.buildUrl !== rec.setupBuildUrl) {
       await store.updateOnboarding(rec.id, { setupBuildUrl: execution.buildUrl });
     }
@@ -398,7 +439,7 @@ async function reconcileSetupExecution(rec) {
       const label = execution.buildNumber ? ` #${execution.buildNumber}` : '';
       return failOnboarding(
         rec.id,
-        `Setup Jenkins build${label} failed${execution.result ? ` (${execution.result})` : ''}. Open the Jenkins build for its console error.`,
+        execution.message || `Setup Jenkins build${label} failed${execution.result ? ` (${execution.result})` : ''}. Open the Jenkins build for its console error.`,
         execution.buildUrl,
       );
     }
@@ -532,16 +573,22 @@ async function processOnboarding(id, cfg) {
     if (!triggered.queueUrl) throw new Error('Jenkins accepted setup-trigger but did not return a queue URL, so DeployHub cannot track the build.');
     await store.updateOnboarding(id, { setupQueueUrl: triggered.queueUrl });
     const execution = await jenkins.waitForSetupBuild(triggered.queueUrl, id, {
-      onBuildUrl: (build) => store.updateOnboarding(id, { setupBuildUrl: build.buildUrl }),
+      onBuildUrl: (build) => store.updateOnboarding(id, { setupBuildUrl: build.buildUrl, setupQueueMessage: null }),
+      onQueueMessage: (message) => store.updateOnboarding(id, { setupQueueMessage: message }),
     });
     if (execution.state === 'failed') {
       const label = execution.buildNumber ? ` #${execution.buildNumber}` : '';
-      throw new Error(`Setup Jenkins build${label} failed${execution.result ? ` (${execution.result})` : ''}. Open the Jenkins build for its console error.`);
+      throw new Error(execution.message || `Setup Jenkins build${label} failed${execution.result ? ` (${execution.result})` : ''}. Open the Jenkins build for its console error.`);
     }
     await delay(1200);
     const latest = await store.getOnboarding(id);
     if (latest?.status === 'running') {
       throw new Error('Setup Jenkins completed without sending the final verification update to DeployHub.');
+    }
+    if (latest?.status === 'done') {
+      await cleanupTemporaryCredentials(id, createdCredentialIds);
+    } else if (latest?.status === 'failed') {
+      await cleanupTemporaryCredentials(id, createdCredentialIds);
     }
   } catch (err) {
     logger.error({ requestId: id, operation: cfg.operation, stackName: cfg.stack, deployMode: cfg.deployMode, errorName: err.name || 'Error', error: err.message, ...(err.stack ? { stack: err.stack } : {}) }, 'onboarding setup trigger failed');
@@ -615,7 +662,7 @@ router.post(
       return res.json({ ok: true, status: rec.status });
     }
 
-    if (step === 'vm' && status === 'running') {
+    if (step !== 'setup' && status === 'running') {
       await setStep(rec.id, 'setup', { status: 'done' });
     }
     await setStep(rec.id, step, {
@@ -659,6 +706,7 @@ router.get(
         failedStep: rec.failedStep || null,
         setupBuildUrl: rec.setupBuildUrl || null,
         monitorError: rec.monitorError || null,
+        setupQueueMessage: rec.setupQueueMessage || null,
         retryOf: rec.retryOf || null,
         attempt: rec.attempt || 1,
         config: rec.config || null,
@@ -694,6 +742,7 @@ router.get(
       failedStep: rec.failedStep || null,
       setupBuildUrl: rec.setupBuildUrl || null,
       monitorError: rec.monitorError || null,
+      setupQueueMessage: rec.setupQueueMessage || null,
       retryOf: rec.retryOf || null,
       attempt: rec.attempt || 1,
       config: rec.config || null,

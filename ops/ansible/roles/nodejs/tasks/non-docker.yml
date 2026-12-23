@@ -5,7 +5,7 @@
 # -------------------------
 
 - name: Run Node.js setup script
-  shell: curl -fsSL https://deb.nodesource.com/setup_{{ node_version }}.x | sudo -E bash -
+  shell: curl -fsSL https://deb.nodesource.com/setup_{{ node_version | default('20') }}.x | sudo -E bash -
   args:
     creates: /etc/apt/sources.list.d/nodesource.list
 

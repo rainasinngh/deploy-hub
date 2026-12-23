@@ -9,15 +9,19 @@ export function usePolling(fn, intervalMs, { enabled = true, deps = [] } = {}) {
   const [loading, setLoading] = useState(true);
   const savedFn = useRef(fn);
   savedFn.current = fn;
+  const sequence = useRef(0);
   const run = useCallback(async () => {
+    const current = ++sequence.current;
     try {
       const d = await savedFn.current();
+      if (current !== sequence.current) return;
       setData(d);
       setError(null);
     } catch (e) {
+      if (current !== sequence.current) return;
       setError(e);
     } finally {
-      setLoading(false);
+      if (current === sequence.current) setLoading(false);
     }
   }, []);
 
@@ -31,6 +35,7 @@ export function usePolling(fn, intervalMs, { enabled = true, deps = [] } = {}) {
     }, intervalMs);
     return () => {
       alive = false;
+      sequence.current += 1;
       clearInterval(id);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

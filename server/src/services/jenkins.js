@@ -175,6 +175,10 @@ export async function getSetupExecution(queueUrl, buildUrl, requestId) {
     };
   }
   if (item.cancelled) return { state: 'failed', result: 'CANCELLED', message: item.why || 'Jenkins cancelled the queued setup.' };
+  const queueReason = String(item.why || '');
+  if (/no nodes? with the label|no online nodes? with the label|label .+ does not exist/i.test(queueReason)) {
+    return { state: 'failed', result: 'NO_AGENT', message: `Jenkins cannot schedule setup-trigger: ${queueReason}` };
+  }
   if (item.executable?.url) {
     return {
       state: 'running',
@@ -183,11 +187,70 @@ export async function getSetupExecution(queueUrl, buildUrl, requestId) {
       result: null,
     };
   }
-  return { state: 'queued', buildNumber: null, buildUrl: null, result: null };
+  return { state: 'queued', buildNumber: null, buildUrl: null, result: null, message: queueReason || null };
+}
+
+/** Checks a Jenkins REST endpoint and returns its JSON response or an actionable error. */
+async function setupJson(path, operation) {
+  const res = await fetch(`${setup.url.replace(/\/+$/, '')}${path}`, {
+    headers: { Authorization: authHeader(setup) },
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!res.ok) throw new Error(`Setup Jenkins ${res.status} ${operation}`);
+  return res.json();
+}
+
+/** Checks agents, seed jobs, and credential IDs needed before an onboarding request starts. */
+export async function checkSetupPrerequisites({ requiredLabels = [], requiredCredentials = [], requiredJobs = [] } = {}) {
+  const url = `${setup.url.replace(/\/+$/, '')}/computer/api/json?tree=computer[displayName,offline,temporarilyOffline,assignedLabels[name]]`;
+  const res = await fetch(url, {
+    headers: { Authorization: authHeader(setup) },
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!res.ok) throw new Error(`Setup Jenkins ${res.status} checking its Ansible agent`);
+  const data = await res.json();
+  const nodes = data.computer || [];
+  const issues = [];
+  const missingLabels = requiredLabels.filter((requiredLabel) => !nodes.some((node) =>
+    !node.offline && !node.temporarilyOffline
+    && (node.displayName === requiredLabel || (node.assignedLabels || []).some((label) => label.name === requiredLabel))));
+  if (missingLabels.length) {
+    const available = nodes.map((node) => `${node.displayName}${node.offline || node.temporarilyOffline ? ' (offline)' : ''}`).join(', ');
+    const setupMissing = missingLabels.includes('deployhub-ansible');
+    issues.push(`no online node for label(s): ${missingLabels.join(', ')}. Available nodes: ${available || 'none'}.${setupMissing ? ' Configure an online setup node with Ansible, Git, Python, SSH, and curl.' : ' Bring each selected existing VM agent online or choose a new VM and register its agent during setup.'}`);
+  }
+
+  if (requiredCredentials.length) {
+    const data = await setupJson('/credentials/store/system/domain/_/api/json?tree=credentials[id,typeName]', 'checking required credentials');
+    const credentials = new Map((data.credentials || []).map((credential) => [credential.id, credential.typeName]));
+    const missing = requiredCredentials.filter(({ id, type }) => {
+      const typeName = credentials.get(id);
+      if (!typeName) return true;
+      return type === 'ssh' ? !typeName.toLowerCase().includes('ssh username with private key')
+        : type === 'usernamePassword' ? !typeName.toLowerCase().includes('username with password') : false;
+    });
+    if (missing.length) issues.push(`missing required credential(s) or wrong credential type: ${missing.map(({ id, type }) => `${id} (${type})`).join(', ')}.`);
+  }
+
+  for (const jobName of requiredJobs) {
+    try {
+      await setupJson(`/job/${encodeURIComponent(jobName)}/api/json?tree=name`, `checking required job '${jobName}'`);
+    } catch (err) {
+      if (String(err.message).includes(' 404 ')) issues.push(`job '${jobName}' does not exist; run the Job DSL seed job to create it before onboarding.`);
+      else throw err;
+    }
+  }
+  if (issues.length) throw new Error(`Setup Jenkins preflight failed: ${issues.join(' ')}`);
+  return { ready: true };
+}
+
+/** Checks the executor label required by the Setup pipeline before queuing a request. */
+export async function checkSetupAgentReady(requiredLabel = 'deployhub-ansible') {
+  return checkSetupPrerequisites({ requiredLabels: [requiredLabel] });
 }
 
 /** Waits for a queued Setup Jenkins build to finish, forwarding its build URL when known. */
-export async function waitForSetupBuild(queueUrl, requestId, { onBuildUrl, timeoutMs = 2 * 60 * 60 * 1000 } = {}) {
+export async function waitForSetupBuild(queueUrl, requestId, { onBuildUrl, onQueueMessage, timeoutMs = 3 * 60 * 60 * 1000 + 5 * 60 * 1000 } = {}) {
   const deadline = Date.now() + timeoutMs;
   let buildUrl = null;
   let lastMonitorError = null;
@@ -199,6 +262,7 @@ export async function waitForSetupBuild(queueUrl, requestId, { onBuildUrl, timeo
         buildUrl = execution.buildUrl;
         await onBuildUrl?.(execution);
       }
+      if (execution.message) await onQueueMessage?.(execution.message);
       if (execution.state === 'success' || execution.state === 'failed') return execution;
     } catch (err) {
       // A brief controller/network interruption should not falsely fail a build.
@@ -207,7 +271,7 @@ export async function waitForSetupBuild(queueUrl, requestId, { onBuildUrl, timeo
     await new Promise((resolve) => setTimeout(resolve, 3000));
   }
   if (lastMonitorError) throw new Error(`Timed out monitoring Setup Jenkins: ${lastMonitorError.message}`);
-  throw new Error('Setup Jenkins build did not finish within two hours. Check the Jenkins console output.');
+  throw new Error('Setup Jenkins build did not finish within three hours. Check the Jenkins console output.');
 }
 
 /** Returns cached or current status for a Delivery Jenkins job. */

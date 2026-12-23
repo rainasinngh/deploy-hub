@@ -187,6 +187,17 @@
       no_log: true
       when: lookup('env', 'DEPLOYHUB_DOCKER_ENV_FILE') | length > 0
 
+    - name: Create an empty Docker Compose environment file when none was supplied
+      ansible.builtin.copy:
+        content: ''
+        dest: "/var/www/html/{{ ENV }}/{{ project_name }}/.docker.env"
+        owner: "{{ username }}"
+        group: "{{ groupname }}"
+        mode: '0600'
+      when:
+        - dockerize == 'y'
+        - lookup('env', 'DEPLOYHUB_DOCKER_ENV_FILE') | length == 0
+
     # The existing/new choice controls base VM provisioning above.
     # Both paths run the complete app setup for this project/environment.
     - name: Run project role
