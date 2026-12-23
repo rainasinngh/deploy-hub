@@ -150,7 +150,9 @@ async function resolveConfig(body) {
   for (const e of cfg.environments) {
     if (!await store.getVm(e.vmId)) throw badRequest(`Unknown VM "${e.vmId}" for ${e.name}`);
   }
-  if (cfg.operation === 'new-project') return cfg;
+  if (cfg.operation === 'new-project') {
+    return { ...cfg, environments: await withVmNames(cfg.environments) };
+  }
   if (!cfg.projectId) throw badRequest('projectId is required when adding an environment');
   const project = await store.getProject(cfg.projectId);
   if (!project) throw notFoundError('Project to extend was not found');
@@ -158,7 +160,7 @@ async function resolveConfig(body) {
   for (const e of cfg.environments) {
     if (existingEnvNames.has(e.name)) throw badRequest(`${e.name} already exists for this project`);
   }
-  return {
+  const resolved = {
     ...cfg,
     name: project.name,
     repoUrl: project.repoUrl,
@@ -166,6 +168,7 @@ async function resolveConfig(body) {
     deployMode: project.deployMode || cfg.deployMode,
     existingEnvironments: project.environments,
   };
+  return { ...resolved, environments: await withVmNames(resolved.environments) };
 }
 
 /** Checks the requested Bitbucket branches for Dockerfiles and a supported Compose file. */
