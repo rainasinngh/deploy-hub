@@ -19,7 +19,7 @@ def slug(String value) {
 def reportStep(String requestId, String step, String status, String message = '') {
     if (status == 'running') env.DEPLOYHUB_ACTIVE_STEP = step
     if (!params.DEPLOYHUB_BASE_URL?.trim()) return
-    def body = JsonOutput.toJson([step: step, status: status, message: message.take(500)])
+    def body = JsonOutput.toJson([step: step, status: status, message: message.take(500), buildUrl: env.BUILD_URL])
     withCredentials([string(credentialsId: callbackCredentialId(), variable: 'DEPLOYHUB_CALLBACK_SECRET')]) {
         httpRequest(
             httpMode: 'POST',

@@ -62,11 +62,61 @@ export default function Onboard() {
 
   const [phase, setPhase] = useState('wizard'); // wizard | provisioning
   const [onboardId, setOnboardId] = useState(null);
+  const [retrySourceId, setRetrySourceId] = useState(null);
   const doneRef = useRef(false);
 
   useEffect(() => {
     api.vms().then(setVms).catch(() => setVms([]));
     api.projects().then(setProjects).catch(() => setProjects([]));
+  }, []);
+
+  // Restore the last in-progress or failed setup after a page refresh.
+  useEffect(() => {
+    const savedId = sessionStorage.getItem('deployhub:last-onboarding-id');
+    let active = true;
+    const restore = savedId
+      ? api.onboard.progress(savedId)
+      : api.onboard.resume().then((result) => result.onboarding);
+    restore.then((saved) => {
+      if (!active) return;
+      if (!saved) return;
+      if (saved.status === 'done') {
+        sessionStorage.removeItem('deployhub:last-onboarding-id');
+        return;
+      }
+      const cfg = saved.config;
+      if (cfg) {
+        setName(cfg.name || '');
+        setRepoUrl(cfg.repoUrl || '');
+        setRepoState({ status: cfg.repoUrl ? 'valid' : 'idle' });
+        setStack(cfg.stack || null);
+        setDeployMode(cfg.deployMode || 'dockerized');
+        setOperation(cfg.operation || 'new-project');
+        setExistingProjectId(cfg.projectId || '');
+        setSelectedEnvs(Object.fromEntries((cfg.environments || []).map((env) => [env.name, env.vmId])));
+        setEnvironmentOptions(Object.fromEntries((cfg.environments || []).map((env) => [env.name, {
+          vmSetup: env.vmSetup || '',
+          branch: env.branch || '',
+          domain: env.domain || '',
+          webPort: env.webPort || '',
+          phpPort: env.phpPort || '',
+          javaVersion: env.javaVersion || '21',
+          buildProfile: env.buildProfile || 'prod',
+          projectSubdir: env.projectSubdir || '.',
+          phpVersion: env.phpVersion || '8.2',
+          // Secrets deliberately are not included in persisted onboarding data.
+          appEnvContent: '',
+          dockerEnvContent: '',
+        }] )));
+      }
+      doneRef.current = false;
+      sessionStorage.setItem('deployhub:last-onboarding-id', saved.id);
+      setOnboardId(saved.id);
+      setPhase('provisioning');
+    }).catch(() => {
+      if (active) sessionStorage.removeItem('deployhub:last-onboarding-id');
+    });
+    return () => { active = false; };
   }, []);
 
   /** Maps wizard state to the onboarding API shape; includes env-file values only on confirmation. */
@@ -216,14 +266,58 @@ export default function Onboard() {
   /** Submits the confirmed onboarding request and starts provisioning. */
   async function confirm() {
     try {
-      const r = await api.onboard.confirm({
+      const cfg = {
         name, repoUrl, stack, deployMode, environments: envArray({ includeSecrets: true }),
         operation, projectId: operation === 'add-environment' ? existingProjectId : undefined,
-      });
+      };
+      const r = retrySourceId
+        ? await api.onboard.retry(retrySourceId, { environments: cfg.environments })
+        : await api.onboard.confirm(cfg);
+      sessionStorage.setItem('deployhub:last-onboarding-id', r.onboardingId);
+      setRetrySourceId(null);
+      doneRef.current = false;
       setOnboardId(r.onboardingId);
       setPhase('provisioning');
     } catch (e) {
       toast.error('Onboarding failed', e.message);
+    }
+  }
+
+  /** Reopens the saved setup configuration so the failed attempt can be retried. */
+  function prepareRetry() {
+    if (!onboardId) return;
+    setRetrySourceId(onboardId);
+    setStep(4);
+    setPreview(null);
+    setPreviewError('');
+    setPhase('wizard');
+    toast.info('Retry setup', 'Review the variables step and re-enter any secret env file values; they are not stored by DeployHub.');
+  }
+
+  /** Dismisses this failed attempt and clears the wizard to start another project setup. */
+  async function startAnotherSetup() {
+    try {
+      if (onboardId) await api.onboard.dismiss(onboardId);
+      sessionStorage.removeItem('deployhub:last-onboarding-id');
+      setOnboardId(null);
+      setRetrySourceId(null);
+      doneRef.current = false;
+      setPhase('wizard');
+      setStep(0);
+      setOperation('new-project');
+      setExistingProjectId('');
+      setName('');
+      setRepoUrl('');
+      setRepoState({ status: 'idle' });
+      setStack(null);
+      setDeployMode('dockerized');
+      setDetection(null);
+      setSelectedEnvs({});
+      setEnvironmentOptions({});
+      setPreview(null);
+      setPreviewError('');
+    } catch (err) {
+      toast.error('Could not dismiss failed setup', err.message);
     }
   }
 
@@ -279,6 +373,7 @@ export default function Onboard() {
   useEffect(() => {
     if (progress?.status === 'done' && !doneRef.currentToast) {
       doneRef.currentToast = true;
+      sessionStorage.removeItem('deployhub:last-onboarding-id');
       toast.success('Project onboarded', `${name} is ready on the dashboard.`);
     }
   }, [progress, name, toast]);
@@ -319,11 +414,24 @@ export default function Onboard() {
               )}
               {progress?.status === 'failed' && (
                 <div className="mt-16">
-                  <div className="inline-error">Onboarding failed: {progress.error}</div>
-                  <button className="btn mt-8" onClick={() => { doneRef.current = false; setPhase('wizard'); }}>
-                    Back to wizard
+                  <div className="inline-error">
+                    Onboarding failed{progress.failedStep ? ` during ${progress.failedStep}` : ''}: {progress.error}
+                  </div>
+                  {progress.setupBuildUrl && (
+                    <a className="btn mt-8" href={progress.setupBuildUrl} target="_blank" rel="noreferrer">
+                      Open Jenkins build{progress.attempt ? ` · attempt ${progress.attempt}` : ''}
+                    </a>
+                  )}
+                  <button className="btn btn-primary mt-8" onClick={prepareRetry}>
+                    <IconRocket size={15} /> Retry this setup
+                  </button>
+                  <button className="btn mt-8" onClick={startAnotherSetup}>
+                    Start a different setup
                   </button>
                 </div>
+              )}
+              {progress?.status === 'running' && progress.monitorError && (
+                <div className="hint mt-16">Jenkins status check issue: {progress.monitorError}. DeployHub is retrying the status check.</div>
               )}
             </section>
             <aside className="onboard-rail card card-pad">

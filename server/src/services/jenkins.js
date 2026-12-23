@@ -122,6 +122,94 @@ function normalize(raw) {
 const statusCache = new Map();
 const STATUS_TTL_MS = 2500;
 
+// Use the configured controller origin when following URLs returned by Jenkins.
+// Local Jenkins often returns `localhost` even though the API container needs
+// to reach the same host through `host.docker.internal`.
+function controllerUrl(target, reference) {
+  const parsed = new URL(reference, `${target.url.replace(/\/+$/, '')}/`);
+  const base = new URL(target.url);
+  return `${base.origin}${parsed.pathname}${parsed.search}`;
+}
+
+/** Fetches a Jenkins JSON endpoint and turns non-success responses into useful errors. */
+async function liveJson(target, reference, action) {
+  const res = await fetch(controllerUrl(target, reference), {
+    headers: { Authorization: authHeader(target) },
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!res.ok) throw new Error(`Jenkins ${res.status} ${action}`);
+  return res.json();
+}
+
+/** Resolves a Setup Jenkins queue item or build into a normalized execution state. */
+export async function getSetupExecution(queueUrl, buildUrl, requestId) {
+  if (buildUrl) {
+    const build = await liveJson(setup, `${buildUrl.replace(/\/+$/, '')}/api/json?tree=number,building,result,url`, 'checking setup build status');
+    return {
+      state: build.building ? 'running' : build.result === 'SUCCESS' ? 'success' : 'failed',
+      buildNumber: build.number ?? null,
+      buildUrl: controllerUrl(setup, build.url || buildUrl),
+      result: build.result || null,
+    };
+  }
+  if (!queueUrl) throw new Error('Jenkins did not return a queue URL for setup-trigger');
+  let item;
+  try {
+    item = await liveJson(setup, `${queueUrl.replace(/\/+$/, '')}/api/json?tree=cancelled,why,executable[number,url]`, 'checking setup queue status');
+  } catch (err) {
+    if (!String(err.message).includes('Jenkins 404') || !requestId) throw err;
+    // Jenkins removes completed queue items. Match the request parameter on the
+    // latest build so an API restart can still recover a finished build result.
+    const lastBuildUrl = jobUrl(setup, setup.job, '/lastBuild/api/json?tree=number,building,result,url,actions[parameters[name,value]]');
+    const build = await liveJson(setup, lastBuildUrl, 'recovering setup build status');
+    const params = build.actions?.flatMap((action) => action.parameters || []) || [];
+    const buildRequestId = params.find((parameter) => parameter.name === 'DEPLOYHUB_REQUEST_ID')?.value;
+    if (buildRequestId !== requestId) {
+      return { state: 'failed', result: 'NOT_FOUND', message: 'Jenkins no longer has the queued setup request.' };
+    }
+    return {
+      state: build.building ? 'running' : build.result === 'SUCCESS' ? 'success' : 'failed',
+      buildNumber: build.number ?? null,
+      buildUrl: controllerUrl(setup, build.url || lastBuildUrl),
+      result: build.result || null,
+    };
+  }
+  if (item.cancelled) return { state: 'failed', result: 'CANCELLED', message: item.why || 'Jenkins cancelled the queued setup.' };
+  if (item.executable?.url) {
+    return {
+      state: 'running',
+      buildNumber: item.executable.number ?? null,
+      buildUrl: controllerUrl(setup, item.executable.url),
+      result: null,
+    };
+  }
+  return { state: 'queued', buildNumber: null, buildUrl: null, result: null };
+}
+
+/** Waits for a queued Setup Jenkins build to finish, forwarding its build URL when known. */
+export async function waitForSetupBuild(queueUrl, requestId, { onBuildUrl, timeoutMs = 2 * 60 * 60 * 1000 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  let buildUrl = null;
+  let lastMonitorError = null;
+  while (Date.now() < deadline) {
+    try {
+      const execution = await getSetupExecution(queueUrl, buildUrl, requestId);
+      lastMonitorError = null;
+      if (execution.buildUrl && execution.buildUrl !== buildUrl) {
+        buildUrl = execution.buildUrl;
+        await onBuildUrl?.(execution);
+      }
+      if (execution.state === 'success' || execution.state === 'failed') return execution;
+    } catch (err) {
+      // A brief controller/network interruption should not falsely fail a build.
+      lastMonitorError = err;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+  }
+  if (lastMonitorError) throw new Error(`Timed out monitoring Setup Jenkins: ${lastMonitorError.message}`);
+  throw new Error('Setup Jenkins build did not finish within two hours. Check the Jenkins console output.');
+}
+
 /** Returns cached or current status for a Delivery Jenkins job. */
 export async function getStatus(jobName) {
   const hit = statusCache.get(jobName);

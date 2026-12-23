@@ -223,6 +223,19 @@ export function createPgStore() {
       return { id: r.id, createdAt: r.created_at, ...r.payload };
     },
 
+    /** Finds a recent active or retryable failed onboarding after a lost tracker tab. */
+    async getLatestResumableOnboarding() {
+      const { rows } = await pool.query(
+        `SELECT id, created_at, payload FROM onboardings
+         WHERE payload->>'status' IN ('running', 'failed')
+           AND payload->>'dismissed' IS DISTINCT FROM 'true'
+           AND created_at > now() - interval '48 hours'
+         ORDER BY created_at DESC LIMIT 1`,
+      );
+      if (!rows[0]) return null;
+      return { id: rows[0].id, createdAt: rows[0].created_at, ...rows[0].payload };
+    },
+
     /** Applies a partial update to an onboarding request. */
     async updateOnboarding(id, patch) {
       const current = await this.getOnboarding(id);

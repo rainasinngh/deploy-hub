@@ -130,6 +130,16 @@ export function createMemoryStore() {
       return clone(onboardings.get(id) || null);
     },
 
+    /** Finds the newest active or retryable failed onboarding after a lost tracker tab. */
+    async getLatestResumableOnboarding() {
+      const latest = [...onboardings.values()]
+        .filter((row) => ['running', 'failed'].includes(row.status)
+          && !row.dismissed
+          && Date.now() - new Date(row.createdAt).getTime() < 48 * 60 * 60 * 1000)
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))[0];
+      return clone(latest || null);
+    },
+
     /** Applies a partial update to an onboarding request. */
     async updateOnboarding(id, patch) {
       const row = onboardings.get(id);

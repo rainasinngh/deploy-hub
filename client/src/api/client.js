@@ -41,6 +41,9 @@ export const api = {
     detectStack: (repoUrl) => post('/onboard/detect-stack', { repoUrl }),
     preview: (cfg) => post('/onboard/preview', cfg),
     confirm: (cfg) => post('/onboard/confirm', cfg),
+    retry: (id, cfg) => post(`/onboard/${id}/retry`, cfg),
+    dismiss: (id) => post(`/onboard/${id}/dismiss`),
     progress: (id) => request(`/onboard/${id}/progress`),
+    resume: () => request('/onboard/resume'),
   },
 };
