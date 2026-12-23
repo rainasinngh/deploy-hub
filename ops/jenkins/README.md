@@ -55,19 +55,20 @@ there if that repository is private.
 
 ## Bootstrap the controller jobs
 
-Create a temporary Job DSL seed job on **Setup Jenkins** that checks out this
-repository and processes `ops/jenkins/dsl/SetupTriggerJob.groovy`. Pass these
-values as seed-job build parameters (or `additionalParameters`):
+Create a Job DSL seed job on the single Jenkins controller. Configure its Git
+SCM to check out `https://github.com/rainasinngh/deploy-hub.git` on `*/main`
+with no repository credential, then add **Process Job DSLs** build steps for
+`ops/jenkins/dsl/SetupTriggerJob.groovy` and
+`ops/jenkins/dsl/DeliverySeedJob.groovy`. Both DSL files default to that public
+DeployHub repository and `*/main`, so the Job DSL UI does not need an
+Additional Parameters field. The DSL creates `setup-trigger` and
+`deployhub-delivery-seed`. Run the seed job and confirm both generated jobs
+appear before onboarding.
 
-- `DEPLOYHUB_REPO_URL`: clone URL of this DeployHub repository.
-- `DEPLOYHUB_REPO_CREDENTIAL_ID`: optional Jenkins credential ID for a private repository; leave blank for a public repository.
-- `DEPLOYHUB_REPO_BRANCH`: branch to run, for example `*/main`.
-
-Repeat on **Delivery Jenkins**, processing
-`ops/jenkins/dsl/DeliverySeedJob.groovy` with the same values. The DSL
-creates the pipeline jobs from `setup-trigger.Jenkinsfile` and
-`delivery-seed.Jenkinsfile`. The temporary seed jobs can then be disabled or
-removed.
+For a private DeployHub fork, configure a repository credential and provide
+`DEPLOYHUB_REPO_URL`, `DEPLOYHUB_REPO_CREDENTIAL_ID`, and
+`DEPLOYHUB_REPO_BRANCH` as Job DSL additional parameters if the installed
+plugin exposes that option, or change the defaults in both DSL files.
 
 Set the DeployHub API environment values so the API can trigger Setup Jenkins
 and so Setup Jenkins can reach both the API and Delivery Jenkins. For one

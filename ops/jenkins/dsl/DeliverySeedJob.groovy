@@ -1,12 +1,8 @@
-// Configure the SCM source and credentials used by the Delivery Jenkins seed job.
+// Use the public DeployHub repository by default; a seed job can still override it.
 // Run from a Job DSL seed job on Delivery Jenkins.
-def repoUrl = binding.variables.get('DEPLOYHUB_REPO_URL')?.toString()?.trim()
+def repoUrl = binding.variables.get('DEPLOYHUB_REPO_URL')?.toString()?.trim() ?: 'https://github.com/rainasinngh/deploy-hub.git'
 def repoCredentialId = binding.variables.get('DEPLOYHUB_REPO_CREDENTIAL_ID')?.toString()?.trim()
 def repoBranch = binding.variables.get('DEPLOYHUB_REPO_BRANCH')?.toString()?.trim() ?: '*/main'
-
-if (!repoUrl) {
-    throw new IllegalArgumentException('Pass DEPLOYHUB_REPO_URL to the seed job.')
-}
 
 // Register the seed pipeline that creates application and environment jobs.
 pipelineJob('deployhub-delivery-seed') {

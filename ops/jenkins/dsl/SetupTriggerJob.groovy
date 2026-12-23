@@ -1,7 +1,7 @@
 // Configure the SCM source and credentials used by the Setup Jenkins seed job.
 // Run from a Job DSL seed job on Setup Jenkins.
-// Read the source repository settings supplied as seed-job parameters.
-def repoUrl = binding.variables.get('DEPLOYHUB_REPO_URL')?.toString()?.trim()
+// Use the public DeployHub repository by default; a seed job can still override it.
+def repoUrl = binding.variables.get('DEPLOYHUB_REPO_URL')?.toString()?.trim() ?: 'https://github.com/rainasinngh/deploy-hub.git'
 def repoCredentialId = binding.variables.get('DEPLOYHUB_REPO_CREDENTIAL_ID')?.toString()?.trim()
 def repoBranch = binding.variables.get('DEPLOYHUB_REPO_BRANCH')?.toString()?.trim() ?: '*/main'
 
